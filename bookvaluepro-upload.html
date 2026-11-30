@@ -875,7 +875,7 @@ body { padding-left: 64px; }
       </div>
 
       <div class="drop-title"><span>Choose a file</span> or drag it here</div>
-      <div class="drop-sub">Your data stays in your browser — nothing is sent to a server</div>
+      <div class="drop-sub">Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.</div>
     </div>
 
     <!-- Format badges -->
@@ -1729,7 +1729,7 @@ async function _doUpload(mode, versionName) {
     const GENERIC  = bvpGenericCarrier(); // fallback schedule from the carriers table
 
     // ── Build 11-slot rate array from commission_rates data ───────
-    // Fallback chain: exact carrier+state+plan → carrier+plan → Generic+state+plan → Generic+plan
+    // Lookup order: see bvpFindRateRows in bvp-supabase.js.
     // NPV uses years 1-11 only; data has 20 years but we cap at index 10.
     const _rateMemo = new Map();
     function buildRateArray(carrier, state, plan, enrollmentType) {
@@ -1738,53 +1738,18 @@ async function _doUpload(mode, versionName) {
       return _rateMemo.get(key).slice();
     }
     function _buildRateArray(carrier, state, plan, enrollmentType) {
-      // GI enrollment types only use GI schedules; a 0% GI schedule is kept
-      // as 0% (not replaced by full open-enrollment rates). None found → 0%.
-      if (BVP_GI_TYPES.includes(enrollmentType)) {
-        const giAttempts = [
-          r => r.carrier === carrier && r.issued_state === state && r.plan === plan && r.enrollment_type === enrollmentType,
-          r => r.carrier === carrier && r.plan === plan && r.enrollment_type === enrollmentType,
-          r => GENERIC && r.carrier === GENERIC && r.issued_state === state && r.plan === plan && r.enrollment_type === enrollmentType,
-          r => GENERIC && r.carrier === GENERIC && r.plan === plan && r.enrollment_type === enrollmentType,
-        ];
-        for (let i = 0; i < giAttempts.length; i++) {
-          const match = giAttempts[i];
-          const pool = i < 2 ? ratePool(carrier, plan) : (GENERIC ? ratePool(GENERIC, plan) : []);
-          const rows = pool.filter(match);
-          if (rows.length > 0) {
-            const rates = Array(11).fill(0);
-            rows.forEach(r => {
-              const idx = (r.duration_yr || 1) - 1;
-              if (idx >= 0 && idx < 11) rates[idx] = parseFloat(r.rate) || 0;
-            });
-            return rates;
-          }
-        }
-        return Array(11).fill(0);
-      }
-      const attempts = [
-        r => r.carrier === carrier  && r.issued_state === state && r.plan === plan && r.enrollment_type === enrollmentType,
-        r => r.carrier === carrier  && r.issued_state === state && r.plan === plan,
-        r => r.carrier === carrier  && r.plan === plan          && r.enrollment_type === enrollmentType,
-        r => r.carrier === carrier  && r.plan === plan,
-        r => GENERIC && r.carrier === GENERIC && r.issued_state === state && r.plan === plan && r.enrollment_type === enrollmentType,
-        r => GENERIC && r.carrier === GENERIC && r.plan === plan          && r.enrollment_type === enrollmentType,
-        r => GENERIC && r.carrier === GENERIC && r.plan === plan,
-      ];
-      for (let i = 0; i < attempts.length; i++) {
-        const match = attempts[i];
-        const pool = i < 4 ? ratePool(carrier, plan) : (GENERIC ? ratePool(GENERIC, plan) : []);
-        const rows = pool.filter(match);
-        if (rows.length > 0) {
-          const rates = Array(11).fill(0);
-          rows.forEach(r => {
-            const idx = (r.duration_yr || 1) - 1;
-            if (idx >= 0 && idx < 11) rates[idx] = parseFloat(r.rate) || 0;
-          });
-          if (rates.some(r => r > 0)) return rates;
-        }
-      }
-      return Array(11).fill(0);
+      // Same lookup as the rest of the site (bvpFindRateRows): the carrier's rows
+      // for this state, then Generic for this state; Underwritten and Open
+      // Enrollment stand in for each other; GI types keep their own (even 0%)
+      // schedule. Nothing is blended across states or enrollment types.
+      const hit = bvpFindRateRows(ratePool, GENERIC, carrier, state, plan, enrollmentType,
+        { keepZero: BVP_GI_TYPES.includes(enrollmentType) });
+      const rates = Array(11).fill(0);
+      hit.rows.forEach(r => {
+        const idx = (r.duration_yr || 1) - 1;
+        if (idx >= 0 && idx < 11) rates[idx] = parseFloat(r.rate) || 0;
+      });
+      return rates;
     }
 
     // ── Build policy records ──────────────────────────────────────
@@ -1815,9 +1780,14 @@ async function _doUpload(mode, versionName) {
     ratePool = bvpIndexRates(allComms);
 
     showParsing(true, 'Building policy records…');
+    const badStates = []; // rows whose state isn't a recognized US state / DC
     const policies = (state.rows || []).map((row, i) => {
       const carrier    = resolveCarrier(row);
-      const stateCode  = mapped(row, 'IssuedState') || null;
+      const rawState   = mapped(row, 'IssuedState');
+      // "Texas", "tx", "TX " → "TX". Anything that isn't a state is kept as
+      // written (so the agent can see it) and reported after the upload.
+      const stateCode  = bvpNormalizeState(rawState) || (rawState ? String(rawState).trim().toUpperCase() : null);
+      if (!bvpNormalizeState(rawState)) badStates.push({ row: i + 1, value: rawState == null ? '' : String(rawState).trim() });
       const dobStr     = parseDate(mapped(row, 'DOB') || null);
       const effDateStr = parseDate(mapped(row, 'EffectiveDte') || null);
       const currDurYr  = durationYr(effDateStr);
@@ -1881,14 +1851,20 @@ async function _doUpload(mode, versionName) {
     showParsing(false);
 
     const successNotes = ['Redirecting to your dashboard…'];
-    if (reapplied > 0) successNotes.unshift(`✏ ${reapplied} manual priority override${reapplied > 1 ? 's' : ''} restored`);
+    if (badStates.length) {
+      const shown = badStates.slice(0, 5).map(b => `row ${b.row} ("${b.value || 'blank'}")`).join(', ');
+      successNotes.unshift(`⚠ ${badStates.length} client${badStates.length > 1 ? 's have' : ' has'} a state we didn't recognize: ${shown}${badStates.length > 5 ? ', …' : ''}. Their values show $0. Fix the state in your file and upload it again.`);
+    }
+    if (reapplied.applied > 0) successNotes.unshift(`✏ ${reapplied.applied} manual priority override${reapplied.applied > 1 ? 's' : ''} restored`);
+    if (reapplied.skipped > 0) successNotes.unshift(`⚠ ${reapplied.skipped} manual priority override${reapplied.skipped > 1 ? 's were' : ' was'} not restored because more than one client had the same name, birth date, carrier, effective date and state. Set ${reapplied.skipped > 1 ? 'them' : 'it'} again on the Clients page.`);
 
     showValidation('success',
       `${policies.length} policies uploaded successfully`,
       successNotes
     );
     btnAnalyze.disabled = true;
-    setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, 1500);
+    // Give the agent time to read any warnings before moving on.
+    setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, successNotes.some(n => n.startsWith('⚠')) ? 12000 : 1500);
 
   } catch (err) {
     console.error(err);

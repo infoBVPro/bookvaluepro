@@ -77,6 +77,7 @@ h1{font-family:'DM Serif Display',serif;font-size:clamp(32px,5vw,44px);color:var
 .fine strong{color:var(--forest);}
 .loading{text-align:center;color:var(--text-muted);padding:3rem 0;font-size:14px;}
 .hidden{display:none !important;}
+[hidden]{display:none !important;}
 
 @media (max-width:760px){
   .plans{grid-template-columns:1fr;gap:28px;}
@@ -99,10 +100,10 @@ h1{font-family:'DM Serif Display',serif;font-size:clamp(32px,5vw,44px);color:var
 </header>
 
 <main class="wrap">
-  <div class="head">
+  <div class="head hidden" id="head">
     <div class="eyebrow">Choose your plan</div>
-    <h1>Start with <span data-bvp-trial="days">14 days</span> free</h1>
-    <p>Every plan includes a <strong><span data-bvp-trial="adj">14-day</span> free trial</strong>. You won't be charged until <strong id="trial-date">—</strong>, and you can cancel anytime before then.</p>
+    <h1 id="head-title">Start with <span data-bvp-trial="days">14 days</span> free</h1>
+    <p id="head-sub">Every plan includes a <strong><span data-bvp-trial="adj">14-day</span> free trial</strong>. You won't be charged until <strong id="trial-date">—</strong>, and you can cancel anytime before then.</p>
   </div>
 
   <div class="banner" id="banner"></div>
@@ -130,7 +131,7 @@ h1{font-family:'DM Serif Display',serif;font-size:clamp(32px,5vw,44px);color:var
         <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Underwriting Assistant</li>
       </ul>
 
-      <button class="btn-go" id="btn-individual" onclick="choose('individual')">Start <span data-bvp-trial="adj">14-day</span> free trial</button>
+      <button class="btn-go" id="btn-individual" onclick="choose('individual')"><span class="trial-only">Start <span data-bvp-trial="adj">14-day</span> free trial</span><span class="no-trial-only" hidden>Choose Individual</span></button>
       <div class="plan-err" id="err-individual"></div>
     </section>
 
@@ -155,17 +156,18 @@ h1{font-family:'DM Serif Display',serif;font-size:clamp(32px,5vw,44px);color:var
         <input id="agency-name" type="text" maxlength="100" placeholder="e.g. ABC Insurance Agency" autocomplete="organization"/>
       </div>
 
-      <button class="btn-go" id="btn-agency" onclick="choose('agency')">Start <span data-bvp-trial="adj">14-day</span> free trial</button>
+      <button class="btn-go" id="btn-agency" onclick="choose('agency')"><span class="trial-only">Start <span data-bvp-trial="adj">14-day</span> free trial</span><span class="no-trial-only" hidden>Choose Agency</span></button>
       <div class="plan-err" id="err-agency"></div>
     </section>
   </div>
 
-  <p class="fine hidden" id="fine">A card is required to start your trial, entered on Stripe's secure checkout page.<br>
-  Your card is first charged on <strong id="trial-date-2">—</strong> unless you cancel before then.</p>
+  <p class="fine hidden" id="fine"><span class="trial-only">A card is required to start your trial, entered on Stripe's secure checkout page.<br>
+  Your card is first charged on <strong id="trial-date-2">—</strong> unless you cancel before then.</span><span class="no-trial-only" hidden>Your card is entered on Stripe's secure checkout page and charged when you start your plan. You can cancel anytime.</span></p>
 </main>
 
 <script>
 let interval = 'monthly';
+let trialOffered = true; // false for accounts that were part of the free beta (Josh, 2026-11-24)
 
 function fmtDate(d) {
   return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -189,8 +191,8 @@ function setInterval_(which) {
   document.getElementById('ind-per').textContent = which === 'annual' ? '/ year' : '/ month';
   const monthlyEquiv = BVP_PRICING.individual_annual.amount / 12;
   document.getElementById('ind-note').textContent = which === 'annual'
-    ? `Works out to ${fmtMoney(Math.round(monthlyEquiv * 100) / 100)}/month. Billed yearly after your trial.`
-    : 'Billed monthly after your trial.';
+    ? `Works out to ${fmtMoney(Math.round(monthlyEquiv * 100) / 100)}/month. Billed yearly${trialOffered ? ' after your trial' : ''}.`
+    : `Billed monthly${trialOffered ? ' after your trial' : ''}.`;
 }
 
 async function choose(kind) {
@@ -245,15 +247,27 @@ async function choose(kind) {
   }
 
   if (access.reason === 'beta') {
-    const until = access.beta_ends_on ? ` through <strong>${bvpFmtDay(access.beta_ends_on)}</strong>` : '';
-    showBanner('info', `You're in the free beta${until}, so there's no plan to pick and no card needed. <a href='bookvaluepro-dashboard.html'>Go to your dashboard →</a>`);
+    const until = access.beta_ends_on ? ` through ${bvpFmtDay(access.beta_ends_on)}` : '';
+    document.getElementById('head-title').textContent = "You're in the free beta";
+    document.getElementById('head-sub').textContent = `BookValuePro is free for you${until}. There's no plan to pick and no card needed.`;
+    document.getElementById('head').classList.remove('hidden');
+    showBanner('info', `<a href='bookvaluepro-dashboard.html'>Go to your dashboard →</a>`);
     return;
   }
 
-  // The open beta has ended and this account was part of it.
+  // The open beta has ended and this account was part of it: plans start
+  // right away, with no free trial (Josh, 2026-11-24).
   const prog = await bvpGetBetaProgram().catch(() => null);
   const today = new Date().toLocaleDateString('en-CA');
-  if (prog && today > prog.endsOn && String(session.user.created_at || '').slice(0, 10) <= prog.endsOn
+  const createdOn = String(session.user.created_at || '').slice(0, 10);
+  if (prog && prog.endsOn && createdOn && createdOn <= prog.endsOn) {
+    trialOffered = false;
+    document.querySelectorAll('.trial-only').forEach(el => { el.hidden = true; });
+    document.querySelectorAll('.no-trial-only').forEach(el => { el.hidden = false; });
+    document.getElementById('head-title').textContent = 'Choose your plan';
+    document.getElementById('head-sub').textContent = 'Your plan starts as soon as you check out. You can cancel anytime.';
+  }
+  if (prog && today > prog.endsOn && createdOn <= prog.endsOn
       && ['no_plan', 'agency_inactive'].includes(access.reason)) {
     showBanner('info', `Thanks for being part of the BookValuePro beta! The free beta ended on <strong>${bvpFmtDay(prog.endsOn)}</strong>. Pick a plan below to keep going. Your clients, leads and settings are all still here.`);
   }
@@ -279,6 +293,7 @@ async function choose(kind) {
   const meta = session.user.user_metadata || {};
   if (meta.agency_name && !document.getElementById('agency-name').value) document.getElementById('agency-name').value = meta.agency_name;
 
+  document.getElementById('head').classList.remove('hidden');
   document.getElementById('plans').classList.remove('hidden');
   document.getElementById('fine').classList.remove('hidden');
   setInterval_('monthly');

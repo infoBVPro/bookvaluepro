@@ -966,11 +966,12 @@ function _bvpRateCacheSet(key, rows) {
 async function bvpGetCommissionRates(agentId, states = null, carriers = null, opts = {}) {
   const exactStates = !!(opts.exactStates && states && states.length);
   const PAGE = 1000;
+  let incomplete = false;
   // makeQuery() must return a NEW query each call: a Supabase query object is
   // changed by .range(), so one object can't be shared by parallel requests.
   async function fetchAll(makeQuery) {
     const first = await makeQuery({ count: 'exact' }).range(0, PAGE - 1);
-    if (first.error) { console.error('bvpGetCommissionRates fetchAll:', first.error); return []; }
+    if (first.error) { console.error('bvpGetCommissionRates fetchAll:', first.error); incomplete = true; return []; }
     let rows = first.data || [];
     const total = first.count;
     if (rows.length < PAGE) return rows;
@@ -978,7 +979,7 @@ async function bvpGetCommissionRates(agentId, states = null, carriers = null, op
       // No count returned: fall back to one page at a time.
       for (let from = PAGE; ; from += PAGE) {
         const { data, error } = await makeQuery().range(from, from + PAGE - 1);
-        if (error) { console.error('bvpGetCommissionRates fetchAll:', error); break; }
+        if (error) { console.error('bvpGetCommissionRates fetchAll:', error); incomplete = true; break; }
         if (!data || !data.length) break;
         rows = rows.concat(data);
         if (data.length < PAGE) break;
@@ -987,9 +988,17 @@ async function bvpGetCommissionRates(agentId, states = null, carriers = null, op
     }
     const starts = [];
     for (let from = PAGE; from < total; from += PAGE) starts.push(from);
-    const pages = await Promise.all(starts.map(from => makeQuery().range(from, from + PAGE - 1)));
+    // A failed page is retried once. If it still fails, the result is marked
+    // incomplete so it isn't cached (missing rows would otherwise sit in the
+    // cache for 10 minutes and push policies onto fallback rates).
+    const getPage = async from => {
+      let pg = await makeQuery().range(from, from + PAGE - 1);
+      if (pg.error) pg = await makeQuery().range(from, from + PAGE - 1);
+      return pg;
+    };
+    const pages = await Promise.all(starts.map(getPage));
     for (const pg of pages) {
-      if (pg.error) { console.error('bvpGetCommissionRates fetchAll:', pg.error); continue; }
+      if (pg.error) { console.error('bvpGetCommissionRates fetchAll:', pg.error); incomplete = true; continue; }
       rows = rows.concat(pg.data || []);
     }
     return rows;
@@ -1030,6 +1039,8 @@ async function bvpGetCommissionRates(agentId, states = null, carriers = null, op
 
   if (combined.length === 0) {
     console.warn('bvpGetCommissionRates: no data returned — check RLS on commission_rates table');
+  } else if (incomplete) {
+    console.warn('bvpGetCommissionRates: some rate pages failed to load; not caching this result');
   } else {
     _bvpRateCacheSet(cacheKey, combined);
   }
@@ -1047,6 +1058,61 @@ function bvpIndexRates(rows) {
     list.push(r);
   }
   return (carrier, plan) => byCarrierPlan.get(carrier + '\u0001' + plan) || [];
+}
+
+// Which enrollment types may stand in for each other when a schedule is missing.
+// Open Enrollment and Underwritten pay the same in practice (Josh, 2026-11-30),
+// so each falls back to the other. GI and Disabled schedules never stand in for
+// them, and they never borrow Open Enrollment / Underwritten rates either.
+function bvpRateTypeChain(enrollmentType) {
+  if (enrollmentType === 'Underwritten')   return ['Underwritten', 'OpenEnrollment'];
+  if (enrollmentType === 'OpenEnrollment') return ['OpenEnrollment', 'Underwritten'];
+  return [enrollmentType];
+}
+
+// Finds the rate rows for one policy (fixed 2026-11-30, F-19 / F-04).
+// Order: the carrier's own rows for the policy's state (preferred type, then
+// its stand-in), then the Generic rows for that same state. Rows are never
+// mixed across states or enrollment types, so one schedule can't overwrite another.
+//   pool(carrier, plan) → rows (from bvpIndexRates)
+//   opts.keepZero: return an all-0% schedule instead of moving on (GI types)
+// Returns { rows, source: 'carrier' | 'generic' | 'none', type }.
+function bvpFindRateRows(pool, generic, carrier, state, plan, enrollmentType, opts = {}) {
+  const st = bvpNormalizeState(state);
+  if (!st) return { rows: [], source: 'none', type: null };
+  const types = bvpRateTypeChain(enrollmentType);
+  const tries = [];
+  if (carrier) tries.push([carrier, 'carrier']);
+  if (generic && generic !== carrier) tries.push([generic, 'generic']);
+  for (const [c, source] of tries) {
+    for (const t of types) {
+      const rows = pool(c, plan).filter(r => r.issued_state === st && r.enrollment_type === t);
+      if (!rows.length) continue;
+      if (opts.keepZero || rows.some(r => (parseFloat(r.rate) || 0) > 0)) return { rows, source, type: t };
+    }
+  }
+  return { rows: [], source: 'none', type: null };
+}
+
+// Two-letter state code from whatever an upload file has ("tx", "TX ", "Texas",
+// "Tex."). Returns null when it isn't a US state or DC.
+const BVP_STATE_NAMES = {
+  ALABAMA:'AL', ALASKA:'AK', ARIZONA:'AZ', ARKANSAS:'AR', CALIFORNIA:'CA', COLORADO:'CO', CONNECTICUT:'CT',
+  DELAWARE:'DE', 'DISTRICT OF COLUMBIA':'DC', 'WASHINGTON DC':'DC', 'WASHINGTON D C':'DC', 'D C':'DC', FLORIDA:'FL', GEORGIA:'GA', HAWAII:'HI', IDAHO:'ID',
+  ILLINOIS:'IL', INDIANA:'IN', IOWA:'IA', KANSAS:'KS', KENTUCKY:'KY', LOUISIANA:'LA', MAINE:'ME',
+  MARYLAND:'MD', MASSACHUSETTS:'MA', MICHIGAN:'MI', MINNESOTA:'MN', MISSISSIPPI:'MS', MISSOURI:'MO',
+  MONTANA:'MT', NEBRASKA:'NE', NEVADA:'NV', 'NEW HAMPSHIRE':'NH', 'NEW JERSEY':'NJ', 'NEW MEXICO':'NM',
+  'NEW YORK':'NY', 'NORTH CAROLINA':'NC', 'NORTH DAKOTA':'ND', OHIO:'OH', OKLAHOMA:'OK', OREGON:'OR',
+  PENNSYLVANIA:'PA', 'RHODE ISLAND':'RI', 'SOUTH CAROLINA':'SC', 'SOUTH DAKOTA':'SD', TENNESSEE:'TN',
+  TEXAS:'TX', UTAH:'UT', VERMONT:'VT', VIRGINIA:'VA', WASHINGTON:'WA', 'WEST VIRGINIA':'WV',
+  WISCONSIN:'WI', WYOMING:'WY',
+};
+function bvpNormalizeState(raw) {
+  if (raw == null) return null;
+  const s = String(raw).toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (s.length === 2 && BVP_ALL_STATES.includes(s)) return s;
+  return BVP_STATE_NAMES[s] || null;
 }
 
 // Save an agent override rate into commission_rates
@@ -1205,7 +1271,7 @@ async function bvpNpvYears(agentId) {
 
 async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct = 10, opts = {}) {
   // Collect unique states + carriers from the book for a scoped fetch
-  const states   = [...new Set(policies.map(p => p.issued_state).filter(Boolean))];
+  const states   = [...new Set(policies.map(p => bvpNormalizeState(p.issued_state)).filter(Boolean))];
   const carriers = [...new Set(policies.map(p => p.company).filter(Boolean))];
 
   // Whose share of the commission the main figures show (see bvpViewerShare).
@@ -1234,37 +1300,22 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
   }
   const ZERO = Array(BVP_MAX_DURATION).fill(0);
 
-  // Rate lookup: carrier + state + plan + enrollment_type → duration-indexed rate array
-  // Fallback chain: exact carrier+state → carrier+any state → Generic+state → Generic+any
+  // Rate lookup: carrier + state + plan + enrollment_type → duration-indexed rate array.
+  // See bvpFindRateRows: carrier's rows for the state, then Generic for the state;
+  // Underwritten and Open Enrollment stand in for each other; nothing is blended.
+  const _rateSource = new Map(); // memo key → 'carrier' | 'generic' | 'none'
   function getRates(carrier, state, plan, enrollmentType) {
     const memoKey = ['R', carrier, state, plan, enrollmentType].join('|');
     if (_rateMemo.has(memoKey)) return _rateMemo.get(memoKey);
-    const found = _getRates(carrier, state, plan, enrollmentType);
+    const hit = bvpFindRateRows(ratePool, generic, carrier, state, plan, enrollmentType);
+    const found = hit.rows.length ? rateArray(hit.rows) : ZERO;
+    if (!hit.rows.length && !loaSelf) console.warn('bvpEnrichPolicies: no rates found for', carrier, state, plan, enrollmentType);
     _rateMemo.set(memoKey, found);
+    _rateSource.set(memoKey, hit.source);
     return found;
   }
-  function _getRates(carrier, state, plan, enrollmentType) {
-    const attempts = [
-      r => r.carrier === carrier  && r.issued_state === state && r.plan === plan && r.enrollment_type === enrollmentType,
-      r => r.carrier === carrier  && r.issued_state === state && r.plan === plan,
-      r => r.carrier === carrier  && r.plan === plan          && r.enrollment_type === enrollmentType,
-      r => r.carrier === carrier  && r.plan === plan,
-      r => generic && r.carrier === generic && r.issued_state === state && r.plan === plan && r.enrollment_type === enrollmentType,
-      r => generic && r.carrier === generic && r.plan === plan          && r.enrollment_type === enrollmentType,
-      r => generic && r.carrier === generic && r.plan === plan,
-    ];
-    for (let i = 0; i < attempts.length; i++) {
-      const match = attempts[i];
-      const pool = i < 4 ? ratePool(carrier, plan) : (generic ? ratePool(generic, plan) : []);
-      const rows = pool.filter(match);
-      if (rows.length > 0) {
-        const rates = rateArray(rows);
-        if (rates.some(r => r > 0)) return rates;
-      }
-    }
-    if (!loaSelf) console.warn('bvpEnrichPolicies: no rates found for', carrier, state, plan, enrollmentType);
-    return ZERO;
-  }
+  const rateSourceOf = (carrier, state, plan, enrollmentType) =>
+    _rateSource.get(['R', carrier, state, plan, enrollmentType].join('|')) || 'none';
 
   // State GI rules (loaded once per page; null if the table can't be read).
   const giRules = await bvpLoadStateGIRules().catch(() => null);
@@ -1274,20 +1325,8 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
   function getGIRates(carrier, state, plan) {
     const memoKey = ['G', carrier, state, plan].join('|');
     if (_rateMemo.has(memoKey)) return _rateMemo.get(memoKey);
-    const T = 'StateGuaranteedIssue';
-    const attempts = [
-      r => r.carrier === carrier && r.issued_state === state && r.plan === plan && r.enrollment_type === T,
-      r => r.carrier === carrier && r.plan === plan && r.enrollment_type === T,
-      r => generic && r.carrier === generic && r.issued_state === state && r.plan === plan && r.enrollment_type === T,
-      r => generic && r.carrier === generic && r.plan === plan && r.enrollment_type === T,
-    ];
-    let found = ZERO;
-    for (let i = 0; i < attempts.length; i++) {
-      const match = attempts[i];
-      const pool = i < 2 ? ratePool(carrier, plan) : (generic ? ratePool(generic, plan) : []);
-      const rows = pool.filter(match);
-      if (rows.length) { found = rateArray(rows); break; }
-    }
+    const hit = bvpFindRateRows(ratePool, generic, carrier, state, plan, 'StateGuaranteedIssue', { keepZero: true });
+    const found = hit.rows.length ? rateArray(hit.rows) : ZERO;
     _rateMemo.set(memoKey, found);
     return found;
   }
@@ -1364,6 +1403,9 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
       _share: share,
       _annualCurrPrem: annualCurrPrem,
       _annualCommPrem: annualCommPrem,
+      // Where the rates came from: 'carrier', 'generic' (carrier has none for this
+      // state) or 'none' (no rates at all, so the values are $0). Pages can flag these.
+      _rateSource: { curr: rateSourceOf(carrier, state, plan, enrollType), ren: rateSourceOf(renCarrier, state, plan, renEnrollType) },
       _renAnnualPrem: agentRen ? renAnnualPrem : null, // agent-entered only; else the page applies its savings %
       // Payment schedule (index k = k-th future payment) for cash-flow views:
       _payT: timing.payT,
@@ -1627,7 +1669,7 @@ function _bvpEvaluateGIRule(rule, p, today) {
 // All of a policy's GI rights. `rulesByState` comes from bvpLoadStateGIRules().
 function bvpEvaluateGI(p, rulesByState, today = new Date()) {
   today = _bvpDay(today);
-  const state = String(p.issued_state || '').trim().toUpperCase();
+  const state = bvpNormalizeState(p.issued_state) || String(p.issued_state || '').trim().toUpperCase();
   const rules = (rulesByState && rulesByState[state]) || [];
   if (!rules.length) {
     return { hasRight: false, state, reason: state ? `No state GI rule for ${state}` : 'No state on file', rights: [], notApplicable: [] };
@@ -1715,46 +1757,71 @@ async function bvpClearPriorityOverride(policyId, calculatedPriority) {
   return true;
 }
 
-// After uploading a new book, reapply any manual overrides from the agent's
-// previous books by matching on policy_idx. Call after bvpUploadBook completes.
-async function bvpReapplyPriorityOverrides(agentId, newBookId) {
-  // 1. Find all policies across ALL books for this agent that have an override
-  const { data: overridden, error: e1 } = await bvp
-    .from('policies')
-    .select('policy_idx, priority_override, priority_override_by')
-    .eq('agent_id', agentId)
-    .not('priority_override', 'is', null)
-    .neq('book_id', newBookId);
-  if (e1) { console.error('bvpReapplyPriorityOverrides fetch:', e1); return 0; }
-  if (!overridden || overridden.length === 0) return 0;
+// The same client across uploads (fixed 2026-11-30, F-03). Row numbers change
+// between uploads, so a client is matched on details that don't: first and last
+// name (when the file has them), date of birth, carrier, effective date and state.
+// Two clients named Bob Smith differ by birth date. Returns null with no birth date.
+function bvpClientKey(p) {
+  const n = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+  const first = n(p.first_name), last = n(p.last_name);
+  const dob = p.dob ? String(p.dob).slice(0, 10) : '';
+  if (!dob) return null; // DOB is required on upload; names are optional
+  const eff = p.eff_date ? String(p.eff_date).slice(0, 10) : (p.eff_month ? 'm' + p.eff_month : '');
+  const st = bvpNormalizeState(p.issued_state) || '';
+  return [first, last, dob, n(p.company), eff, st].join('|');
+}
 
-  // Build a lookup map: policy_idx → override
-  const overrideMap = {};
+// After uploading a new book, reapply the agent's manual cohort overrides from
+// earlier books to the same clients (matched by bvpClientKey, newest book wins).
+// A client is skipped, never guessed, when the key is missing or when it matches
+// more than one client (in the new book, or with different overrides in one old book).
+// Returns { applied, skipped }.
+async function bvpReapplyPriorityOverrides(agentId, newBookId) {
+  const result = { applied: 0, skipped: 0 };
+  const cols = 'id, book_id, first_name, last_name, dob, company, eff_date, eff_month, issued_state, priority_override, priority_override_by';
+  let overridden, newPolicies, books;
+  try {
+    [overridden, newPolicies, books] = await Promise.all([
+      _bvpFetchAllRows(opts => bvp.from('policies').select(cols, opts)
+        .eq('agent_id', agentId).not('priority_override', 'is', null).neq('book_id', newBookId)),
+      // Every row of the new book (a book can be over 1,000 rows, so page through it).
+      _bvpFetchAllRows(opts => bvp.from('policies').select(cols, opts).eq('book_id', newBookId)),
+      bvpGetAllBooks(agentId),
+    ]);
+  } catch (e) { console.error('bvpReapplyPriorityOverrides fetch:', e); return result; }
+  if (!overridden.length) return result;
+
+  // Newest book first, so a client's most recent override wins.
+  const bookRank = new Map((books || []).map((b, i) => [b.id, i])); // 0 = newest
+  overridden.sort((a, b) => (bookRank.get(a.book_id) ?? 1e9) - (bookRank.get(b.book_id) ?? 1e9));
+  const overrideMap = new Map();   // key → { ov, rank }
+  const conflicted = new Set();    // keys with different overrides in the same (newest) book
   overridden.forEach(p => {
-    // Last-write-wins if same policy_idx appears in multiple old books
-    overrideMap[p.policy_idx] = {
-      priority_override:    p.priority_override,
-      priority_override_by: p.priority_override_by,
-    };
+    const k = bvpClientKey(p);
+    if (!k) return;
+    const rank = bookRank.get(p.book_id) ?? 1e9;
+    const ov = { priority_override: p.priority_override, priority_override_by: p.priority_override_by };
+    const have = overrideMap.get(k);
+    if (!have) { overrideMap.set(k, { ov, rank }); return; }
+    if (have.rank === rank && Number(have.ov.priority_override) !== Number(ov.priority_override)) conflicted.add(k);
   });
 
-  // 2. Fetch new book's policies to find matching policy_idx values
-  const { data: newPolicies, error: e2 } = await bvp
-    .from('policies')
-    .select('id, policy_idx')
-    .eq('book_id', newBookId);
-  if (e2) { console.error('bvpReapplyPriorityOverrides fetch new:', e2); return 0; }
+  // Keys that appear more than once in the new book can't be told apart.
+  const newCount = new Map();
+  newPolicies.forEach(p => { const k = bvpClientKey(p); if (k) newCount.set(k, (newCount.get(k) || 0) + 1); });
 
-  // 3. Apply overrides in batches: one update per (override, set-by) pair,
-  //    chunked by id, instead of one request per policy.
-  const toUpdate = newPolicies.filter(p => overrideMap[p.policy_idx]);
   const groups = new Map();
-  for (const p of toUpdate) {
-    const ov = overrideMap[p.policy_idx];
-    const k = JSON.stringify([ov.priority_override, ov.priority_override_by]);
-    if (!groups.has(k)) groups.set(k, { ov, ids: [] });
-    groups.get(k).ids.push(p.id);
-  }
+  newPolicies.forEach(p => {
+    const k = bvpClientKey(p);
+    if (!k || !overrideMap.has(k)) return;
+    if (conflicted.has(k) || newCount.get(k) > 1) { result.skipped += 1; return; }
+    const { ov } = overrideMap.get(k);
+    const g = JSON.stringify([ov.priority_override, ov.priority_override_by]);
+    if (!groups.has(g)) groups.set(g, { ov, ids: [] });
+    groups.get(g).ids.push(p.id);
+  });
+
+  // One update per (override, set-by) pair, chunked by id.
   const CHUNK = 200;
   const jobs = [];
   groups.forEach(({ ov, ids }) => {
@@ -1770,9 +1837,9 @@ async function bvpReapplyPriorityOverrides(agentId, newBookId) {
       }));
     }
   });
-  const count = (await Promise.all(jobs)).reduce((a, b) => a + b, 0);
-  console.log(`bvpReapplyPriorityOverrides: reapplied ${count} overrides to new book`);
-  return count;
+  result.applied = (await Promise.all(jobs)).reduce((a, b) => a + b, 0);
+  console.log(`bvpReapplyPriorityOverrides: reapplied ${result.applied}, skipped ${result.skipped} (more than one client matched)`);
+  return result;
 }
 
 // ── KNOWLEDGE BASE ────────────────────────────────────────────
@@ -1808,7 +1875,7 @@ async function bvpGetKnowledgeForBook(agentId) {
   const policies = await bvpGetPolicies(book.id);
 
   // Collect unique states and carriers from the book
-  const states   = [...new Set(policies.map(p => p.issued_state).filter(Boolean))];
+  const states   = [...new Set(policies.map(p => bvpNormalizeState(p.issued_state)).filter(Boolean))];
   const carriers = [...new Set(policies.map(p => p.company).filter(Boolean))];
 
   // Fetch knowledge docs — national docs (state IS NULL) always included

@@ -845,19 +845,20 @@ ${window.BVP_LOA ? '' : `Opportunity LTV: $${Math.round(p.renNPV || 0).toLocaleS
 `}Policy duration: Year ${p.duration || 'N/A'}`;
 }
 
+// AI writing goes through our bvp-chat server function (same as Renewal
+// Outreach), which holds the API key. Calling the AI service straight from the
+// browser can't work: the page has no key, and it must never have one.
 async function callClaude(systemPrompt, userPrompt) {
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+  const { data: { session } } = await bvp.auth.getSession();
+  if (!session) throw new Error('Please sign in again.');
+  const resp = await fetch(BVP_URL + '/functions/v1/bvp-chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 1000,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }]
-    })
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
+    body: JSON.stringify({ system: systemPrompt, messages: [{ role: 'user', content: userPrompt }] }),
   });
-  const data = await resp.json();
-  return data.content?.map(b => b.text || '').join('') || '';
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) throw new Error((data.error && (data.error.message || data.error)) || 'The AI writer is unavailable right now.');
+  return (data.content || []).map(b => b.text || '').join('');
 }
 
 function showToast(msg) {

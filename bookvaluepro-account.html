@@ -220,6 +220,9 @@ function esc(s) {
 }
 function fmtDate(iso) {
   if (!iso) return '—';
+  // A plain date ("2027-03-31") has no time, so format it as that calendar day.
+  // new Date() would read it as midnight UTC, which is the day before in the US.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return bvpFmtDay(iso);
   return new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
 function fmtMoney(n) {
@@ -369,7 +372,7 @@ async function render(session) {
       return access;
     default:
       renderSimple('No active plan', '<span class="chip grey">None</span>',
-        `Choose a plan to start your ${BVP_TRIAL_MONTHS}-month free trial.`,
+        'Choose a plan to get started.',
         `<a class="btn btn-primary" href="${BVP_PLANS_PAGE}">Choose a plan</a>`);
       return access;
   }
@@ -431,7 +434,7 @@ async function saveSenderProfile() {
       }
     }
     if (done(access)) {
-      showBanner('info', `You're all set. Your ${BVP_TRIAL_MONTHS}-month free trial has started. <a href="bookvaluepro-upload.html" style="color:inherit;font-weight:600;">Upload your book →</a>`);
+      showBanner('info', `You're all set. Your plan is ready. <a href="bookvaluepro-upload.html" style="color:inherit;font-weight:600;">Upload your book →</a>`);
     } else {
       showBanner('warn', 'Your payment details were received, but your plan is still being set up. Please refresh this page in a minute.');
     }
