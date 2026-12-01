@@ -325,6 +325,30 @@ td { padding: 12px 16px; vertical-align: middle; }
   transition: box-shadow 0.2s;
 }
 .field-input:focus { box-shadow: 0 0 0 3px rgba(61,162,114,0.12); }
+/* ── NEEDS ATTENTION (2026-11-30) ── */
+.attn-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; line-height: 1.45; background: #fff8e6; border: 1px solid #f0d9a6; color: #6b4a00; }
+.attn-banner[hidden] { display: none; }
+.attn-banner strong { color: #4a3300; }
+.attn-banner button { font: inherit; font-size: 12.5px; font-weight: 600; border: 1px solid currentColor; background: white; color: inherit; border-radius: 7px; padding: 4px 10px; cursor: pointer; }
+tr.row-fix td:first-child { box-shadow: inset 4px 0 0 #c0392b; }
+tr.row-check td:first-child { box-shadow: inset 4px 0 0 #d4a017; }
+tr.row-fix { background: #fdf3f2; }
+.attn-chip { display: inline-block; margin-left: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; border-radius: 5px; padding: 1px 6px; vertical-align: 1px; }
+.attn-chip.fix { background: #fdecea; color: #a93226; border: 1px solid #f5c6c2; }
+.attn-chip.check { background: #fff4d6; color: #8a6100; border: 1px solid #f0d9a6; }
+.attn-box { border-radius: 10px; padding: 12px 14px; margin-bottom: 1.25rem; font-size: 13px; line-height: 1.5; }
+.attn-box.fix { background: #fdecea; border: 1px solid #f5c6c2; color: #7b241c; }
+.attn-box.check { background: #fff8e6; border: 1px solid #f0d9a6; color: #6b4a00; }
+.attn-box-title { font-weight: 700; margin-bottom: 4px; }
+.attn-box ul { margin: 4px 0 0 18px; padding: 0; }
+.attn-box .attn-actions { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+.attn-box button { font: inherit; font-size: 12.5px; font-weight: 600; border-radius: 7px; padding: 5px 11px; cursor: pointer; border: 1px solid currentColor; background: white; color: inherit; }
+.field-group.flagged .field-label { color: #a93226; }
+.field-group.flagged .field-value, .field-group.flagged .field-input { border-color: #e6a39b; background: #fff7f6; }
+.field-group.flagged-check .field-label { color: #8a6100; }
+.field-group.flagged-check .field-value, .field-group.flagged-check .field-input { border-color: #ecc96a; background: #fffbef; }
+.field-note { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; line-height: 1.4; }
+.excluded-val { color: var(--text-muted); font-weight: 400; font-size: 12px; }
 .panel-actions {
   padding: 1.25rem 1.5rem; border-top: 1px solid var(--border);
   display: flex; gap: 10px; background: var(--light-bg);
@@ -636,6 +660,9 @@ body { padding-left: 64px; }
     <div class="client-count" id="client-count">— policies</div>
   </div>
 
+  <!-- Clients that need fixing or checking (2026-11-30) -->
+  <div class="attn-banner" id="attn-banner" hidden></div>
+
   <!-- TOOLBAR -->
   <div class="toolbar">
     <div class="search-wrap">
@@ -661,6 +688,12 @@ body { padding-left: 64px; }
       <option value="">All GI rights</option>
       <option value="Yes">Has state GI right</option>
       <option value="No">No state GI right</option>
+    </select>
+    <select class="filter-select" id="filter-attention">
+      <option value="">All clients</option>
+      <option value="any">Needs attention</option>
+      <option value="fix">Needs fixing (not counted)</option>
+      <option value="check">Something to check</option>
     </select>
     <div class="toolbar-right">
       <button class="btn-clear" onclick="clearFilters()">Clear filters</button>
@@ -1000,6 +1033,7 @@ let activeClient = null;
 let editMode = false;
 let bvpSession = null;
 let bvpBook = null;
+let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
 
 // ── INIT ──────────────────────────────────────────────────────────────
 (async () => {
@@ -1011,6 +1045,7 @@ let bvpBook = null;
 
   // An agency owner can open an agent's clients read-only (?agent=<id>).
   const view = await bvpResolveViewAgent(bvpSession);
+  VIEW = view;
 
   bvpBook = await bvpGetActiveBook(view.agentId);
   if (bvpBook) {
@@ -1021,14 +1056,11 @@ let bvpBook = null;
     // Same assumptions as the dashboard: the book's own discount rate and savings %.
     const enriched = await bvpEnrichPolicies(view.agentId, policies,
       Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10);
-    allClients = enriched.map(p => ({
-      ...p,
-      name: [p.first_name, p.last_name].filter(Boolean).join(' ') || null,
-      // Sort: year-round first, then soonest window, then no right
-      gi_sort: !p.gi || !p.gi.hasRight ? 99999 : (p.gi.yearRound ? -1 : (p.gi.windowOpen ? p.gi.daysUntilOpen : 9999)),
-      gi_right: p.gi && p.gi.hasRight ? 'Yes' : 'No',
-    }));
+    allClients = enriched.map(toClient);
     buildFilterOptions();
+    // Opened from the upload summary: show the clients that need attention.
+    if (new URLSearchParams(location.search).get('attention')) document.getElementById('filter-attention').value = 'any';
+    renderAttentionBanner();
     applyFilters();
     document.getElementById('loading-state').style.display = 'none';
     document.getElementById('clients-table').style.display = 'table';
@@ -1041,6 +1073,43 @@ let bvpBook = null;
     document.getElementById('loading-state').innerHTML = '<div>📂</div><div>No book uploaded yet. <a href="bookvaluepro-upload.html" style="color:var(--emerald)">Upload your book →</a></div>';
   }
 })();
+
+// The row the table and panel use, from an enriched policy.
+function toClient(p) {
+  return {
+    ...p,
+    name: [p.first_name, p.last_name].filter(Boolean).join(' ') || null,
+    // Sort: year-round first, then soonest window, then no right
+    gi_sort: !p.gi || !p.gi.hasRight ? 99999 : (p.gi.yearRound ? -1 : (p.gi.windowOpen ? p.gi.daysUntilOpen : 9999)),
+    gi_right: p.gi && p.gi.hasRight ? 'Yes' : 'No',
+  };
+}
+
+// ── NEEDS ATTENTION (2026-11-30) ──────────────────────────────────────
+// fix   → left out of book value until fixed (values are $0)
+// check → counted, but flagged
+const attnFix   = c => !!(c._issues && c._issues.fix.length);
+const attnCheck = c => !attnFix(c) && !!(c._issues && c._issues.check.length);
+
+function renderAttentionBanner() {
+  const b = document.getElementById('attn-banner');
+  const nFix = allClients.filter(attnFix).length, nCheck = allClients.filter(attnCheck).length;
+  if (!nFix && !nCheck) { b.hidden = true; b.innerHTML = ''; return; }
+  const parts = [];
+  if (nFix) parts.push(`<span><strong>${nFix} client${nFix > 1 ? 's need' : ' needs'} fixing</strong> and ${nFix > 1 ? "aren't" : "isn't"} counted in your book value yet.</span> <button type="button" onclick="showAttention('fix')">Show ${nFix > 1 ? 'them' : 'it'}</button>`);
+  if (nCheck) parts.push(`<span><strong>${nCheck} client${nCheck > 1 ? 's have' : ' has'} something to check</strong>, like a premium that may not be monthly.</span> <button type="button" onclick="showAttention('check')">Show ${nCheck > 1 ? 'them' : 'it'}</button>`);
+  b.innerHTML = parts.join('<span style="flex-basis:100%;height:0"></span>');
+  b.hidden = false;
+}
+function showAttention(kind) {
+  document.getElementById('filter-attention').value = kind;
+  applyFilters();
+}
+// Re-checks every client (duplicates depend on the whole book).
+function refreshIssues() {
+  allClients.forEach(c => { c._issues = bvpClientIssues(c); c._excluded = c._issues.fix.length > 0; });
+  bvpMarkDuplicates(allClients);
+}
 
 // ── FILTER OPTIONS ────────────────────────────────────────────────────
 function buildFilterOptions() {
@@ -1066,6 +1135,7 @@ function applyFilters() {
   const state    = document.getElementById('filter-state').value;
   const planType = document.getElementById('filter-plan-type').value;
   const giRight  = document.getElementById('filter-gi').value;
+  const attn     = document.getElementById('filter-attention').value;
 
   filtered = allClients.filter(c => {
     if (carrier  && c.company      !== carrier)           return false;
@@ -1073,6 +1143,9 @@ function applyFilters() {
     if (state    && c.issued_state  !== state)            return false;
     if (planType && c.plan_type     !== planType)         return false;
     if (giRight  && c.gi_right      !== giRight)          return false;
+    if (attn === 'fix'   && !attnFix(c))                  return false;
+    if (attn === 'check' && !attnCheck(c))                return false;
+    if (attn === 'any'   && !attnFix(c) && !attnCheck(c)) return false;
     if (search) {
       const nameMatch   = c.name && c.name.toLowerCase().includes(search);
       const policyMatch = String(c.policy_idx).includes(search);
@@ -1113,6 +1186,7 @@ function clearFilters() {
   document.getElementById('filter-state').value = '';
   document.getElementById('filter-plan-type').value = '';
   document.getElementById('filter-gi').value = '';
+  document.getElementById('filter-attention').value = '';
   applyFilters();
 }
 
@@ -1137,21 +1211,21 @@ function renderTable() {
   document.getElementById('client-count').textContent = filtered.length + ' of ' + allClients.length + ' policies';
 
   tbody.innerHTML = page.map(c => `
-    <tr onclick="openPanel('${c.id}')">
+    <tr onclick="openPanel('${c.id}')" class="${attnFix(c) ? 'row-fix' : attnCheck(c) ? 'row-check' : ''}">
       <td><span class="policy-num">#${String(c.policy_idx).padStart(4,'0')}</span></td>
-      <td><span class="${c.name ? 'client-name' : 'client-name unnamed'}">${c.name || 'Unnamed client'}</span></td>
-      <td>${priorityBadge(c.priority, c.priority_override != null)}</td>
+      <td><span class="${c.name ? 'client-name' : 'client-name unnamed'}">${c.name ? bvpEsc(c.name) : 'Unnamed client'}</span>${attnFix(c) ? '<span class="attn-chip fix" title="Not counted in book value until fixed">Fix</span>' : attnCheck(c) ? '<span class="attn-chip check">Check</span>' : ''}</td>
+      <td>${priorityBadge(c.priority, c.priority_override != null && !c._loyaltyLocked)}</td>
       <td><span class="carrier-tag">${c.company ? bvpCarrierDisplay(c.company) : '—'}</span></td>
-      <td>${c.issued_state || '—'}</td>
+      <td>${c.issued_state ? bvpEsc(c.issued_state) : '—'}</td>
       <td>${giCell(c.gi)}</td>
-      <td>${c.plan_type ? `<span class="carrier-tag">${c.plan_type}</span>` : '—'}</td>
+      <td>${c.plan_type ? `<span class="carrier-tag">${bvpEsc(c.plan_type)}</span>` : '—'}</td>
       <td>${c.dob ? formatDate(c.dob) : '—'}</td>
       <td>${c.eff_month ? monthName(outreachMonth(c.eff_month)) : '—'}</td>
       <td>${c.eff_month ? monthName(c.eff_month) : '—'}</td>
       <td>Yr ${c.duration_yr || '—'}</td>
       <td class="premium-val">${c.curr_prem ? '$' + c.curr_prem.toFixed(2) : '—'}</td>
       <td class="premium-val bvp-money">${c.comm_prem ? '$' + c.comm_prem.toFixed(2) : '—'}</td>
-      <td class="npv-val bvp-money">${c.curr_npv != null ? '$' + Math.round(c.curr_npv).toLocaleString() : '—'}</td>
+      <td class="npv-val bvp-money">${attnFix(c) ? '<span class="excluded-val">Not counted</span>' : c.curr_npv != null ? '$' + Math.round(c.curr_npv).toLocaleString() : '—'}</td>
       <td class="contact-cell">${contactCell(c)}</td>
     </tr>
   `).join('');
@@ -1268,8 +1342,8 @@ function monthName(m) {
 function contactCell(c) {
   if (!c.phone && !c.email) return '<span class="no-contact">—</span>';
   const parts = [];
-  if (c.phone) parts.push(`<a href="tel:${c.phone}" onclick="event.stopPropagation()">${c.phone}</a>`);
-  if (c.email) parts.push(`<a href="mailto:${c.email}" onclick="event.stopPropagation()">${c.email}</a>`);
+  if (c.phone) parts.push(`<a href="tel:${bvpEsc(c.phone)}" onclick="event.stopPropagation()">${bvpEsc(c.phone)}</a>`);
+  if (c.email) parts.push(`<a href="mailto:${bvpEsc(c.email)}" onclick="event.stopPropagation()">${bvpEsc(c.email)}</a>`);
   return parts.join(' · ');
 }
 // Renewal carrier <option>s from the carriers table (generic last). Keeps a
@@ -1303,14 +1377,49 @@ function closePanelOnOverlay(e) {
   if (e.target === document.getElementById('panel-overlay')) closePanel();
 }
 
+// Fields a client's issues point at → 'fix' / 'check' (for highlighting).
+function issueFields(c) {
+  const f = {};
+  if (!c._issues) return f;
+  c._issues.check.forEach(i => { if (i.field) f[i.field] = 'check'; });
+  c._issues.fix.forEach(i => { if (i.field) f[i.field] = 'fix'; });
+  if (f.curr_prem || f.comm_prem) f.premium = f.premium === 'fix' || f.curr_prem === 'fix' || f.comm_prem === 'fix' ? 'fix' : (f.premium || 'check');
+  return f;
+}
+const flagCls = (flags, key) => flags[key] === 'fix' ? ' flagged' : flags[key] === 'check' ? ' flagged-check' : '';
+
+function attentionBox(c) {
+  if (!c._issues) return '';
+  const li = list => '<ul>' + list.map(i => `<li>${bvpEsc(i.text)}</li>`).join('') + '</ul>';
+  const canEdit = !BVP_READ_ONLY;
+  let html = '';
+  if (c._issues.fix.length) {
+    html += `<div class="attn-box fix"><div class="attn-box-title">Needs fixing: not counted in book value</div>${li(c._issues.fix)}
+      ${canEdit && !editMode ? `<div class="attn-actions"><button type="button" onclick="toggleEdit(true)">Fix now</button></div>` : ''}</div>`;
+  }
+  if (c._issues.check.length) {
+    const prem = c._issues.check.some(i => i.field === 'premium');
+    html += `<div class="attn-box check"><div class="attn-box-title">Please check</div>${li(c._issues.check)}
+      ${canEdit && !editMode ? `<div class="attn-actions"><button type="button" onclick="toggleEdit(true)">Edit</button>${prem ? `<button type="button" onclick="confirmPremium()">The premium is correct</button>` : ''}</div>` : ''}</div>`;
+  }
+  return html;
+}
+
+const PLAN_CHOICES = ['A', 'F', 'G', 'HD F', 'HD G', 'N'];
+const ENROLL_CHOICES = ['OpenEnrollment', 'Underwritten', 'StateGuaranteedIssue', 'FederalGuaranteedIssue', 'Disabled'];
+
 function renderPanel() {
   const c = activeClient;
+  const flags = issueFields(c);
+  const e = bvpEsc;
   document.getElementById('panel-title').textContent = c.name || 'Unnamed Client';
-  document.getElementById('panel-subtitle').textContent = `Policy #${String(c.policy_idx).padStart(4,'0')} · ${c.company || ''} · ${c.issued_state || ''}`;
+  document.getElementById('panel-subtitle').textContent = `Policy #${String(c.policy_idx).padStart(4,'0')} · ${c.company ? bvpCarrierDisplay(c.company) : ''} · ${c.issued_state || ''}`;
 
   const saveMsg = `<div class="save-msg" id="save-msg"></div>`;
+  const planKey = bvpPlanKey(c.plan_type);
+  const premMode = c.premium_mode || 'monthly';
 
-  document.getElementById('panel-body').innerHTML = saveMsg + `
+  document.getElementById('panel-body').innerHTML = saveMsg + attentionBox(c) + `
     <div class="panel-section">
       <div class="panel-section-title">Identity</div>
       <div class="field-grid">
@@ -1320,7 +1429,7 @@ function renderPanel() {
         </div>
         <div class="field-group">
           <div class="field-label">Priority</div>
-          ${editMode ? `
+          ${editMode && !c._loyaltyLocked ? `
             <div class="priority-select-wrap">
               <select class="priority-select ${c.priority === 1 ? 'p1-sel' : c.priority === 2 ? 'p2-sel' : 'p3-sel'}"
                 id="edit-priority"
@@ -1336,27 +1445,30 @@ function renderPanel() {
                 <div class="priority-override-hint">Changing this will mark as manually assigned</div>`
               }
             </div>
-          ` : `<div class="field-value">${priorityBadge(c.priority, c.priority_override != null)}</div>`}
+          ` : `<div class="field-value">${priorityBadge(c.priority, c.priority_override != null && !c._loyaltyLocked)}</div>
+               ${c._loyaltyLocked ? `<div class="field-note">Always Loyalty Watch: written as ${e(bvpEnrollDisplay(c.enrollment_type))}.</div>` : ''}`}
         </div>
         <div class="field-group">
           <div class="field-label">First Name</div>
           ${editMode
-            ? `<input class="field-input" id="edit-first_name" value="${c.first_name || ''}" placeholder="First name"/>`
-            : `<div class="field-value">${c.first_name || '—'}</div>`}
+            ? `<input class="field-input" id="edit-first_name" value="${e(c.first_name)}" placeholder="First name"/>`
+            : `<div class="field-value">${e(c.first_name) || '—'}</div>`}
         </div>
         <div class="field-group">
           <div class="field-label">Last Name</div>
           ${editMode
-            ? `<input class="field-input" id="edit-last_name" value="${c.last_name || ''}" placeholder="Last name"/>`
-            : `<div class="field-value">${c.last_name || '—'}</div>`}
+            ? `<input class="field-input" id="edit-last_name" value="${e(c.last_name)}" placeholder="Last name"/>`
+            : `<div class="field-value">${e(c.last_name) || '—'}</div>`}
         </div>
-        <div class="field-group">
+        <div class="field-group${flagCls(flags, 'dob')}">
           <div class="field-label">Date of Birth</div>
-          <div class="field-value mono">${formatDate(c.dob)}</div>
+          ${editMode
+            ? `<input class="field-input" id="edit-dob" type="date" value="${e(c.dob ? c.dob.slice(0, 10) : '')}"/>`
+            : `<div class="field-value mono">${formatDate(c.dob)}</div>`}
         </div>
         <div class="field-group">
           <div class="field-label">Attained Age</div>
-          <div class="field-value">${c.attained_age || '—'}</div>
+          <div class="field-value">${c.attained_age ?? '—'}</div>
         </div>
       </div>
     </div>
@@ -1366,34 +1478,66 @@ function renderPanel() {
       <div class="field-grid">
         <div class="field-group">
           <div class="field-label">Carrier</div>
-          <div class="field-value">${c.company ? bvpCarrierDisplay(c.company) : '—'}</div>
+          <div class="field-value">${c.company ? e(bvpCarrierDisplay(c.company)) : '—'}</div>
         </div>
-        <div class="field-group">
+        <div class="field-group${flagCls(flags, 'issued_state')}">
           <div class="field-label">State</div>
-          <div class="field-value">${c.issued_state || '—'}</div>
+          ${editMode
+            ? `<select class="field-input" id="edit-issued_state">
+                <option value="">— Choose —</option>
+                ${BVP_ALL_STATES.slice().sort().map(st => `<option value="${st}" ${bvpNormalizeState(c.issued_state) === st ? 'selected' : ''}>${st}</option>`).join('')}
+              </select>`
+            : `<div class="field-value">${e(c.issued_state) || '—'}</div>`}
         </div>
-        <div class="field-group">
-          <div class="field-label">Effective Month</div>
-          <div class="field-value">${monthName(c.eff_month)}</div>
+        <div class="field-group${flagCls(flags, 'eff_date')}">
+          <div class="field-label">Effective Date</div>
+          ${editMode
+            ? `<input class="field-input" id="edit-eff_date" type="date" value="${e(c.eff_date ? c.eff_date.slice(0, 10) : '')}"/>`
+            : `<div class="field-value mono">${c.eff_date ? formatDate(c.eff_date) : monthName(c.eff_month)}</div>`}
         </div>
         <div class="field-group">
           <div class="field-label">Duration Year</div>
           <div class="field-value">Year ${c.duration_yr || '—'}</div>
         </div>
-        <div class="field-group">
+        <div class="field-group${flagCls(flags, 'plan_type')}">
           <div class="field-label">Plan Type</div>
           ${editMode
-            ? `<input class="field-input" id="edit-plan_type" value="${c.plan_type || ''}" placeholder="e.g. Plan G"/>`
-            : `<div class="field-value">${c.plan_type ? `<span class="carrier-tag">${c.plan_type}</span>` : '—'}</div>`}
+            ? `<select class="field-input" id="edit-plan_type">
+                ${planKey ? '' : `<option value="${e(c.plan_type)}" selected>${c.plan_type ? e(c.plan_type) + ' (valued as G)' : '— Not set (valued as G) —'}</option>`}
+                ${PLAN_CHOICES.map(k => `<option value="Plan ${k}" ${planKey === k ? 'selected' : ''}>Plan ${k}</option>`).join('')}
+              </select>`
+            : `<div class="field-value">${c.plan_type ? `<span class="carrier-tag">${e(c.plan_type)}</span>` : '—'}</div>`}
         </div>
-        <div class="field-group">
-          <div class="field-label">Current Premium</div>
-          <div class="field-value mono">${fmt$(c.curr_prem)}</div>
+        <div class="field-group${flagCls(flags, 'enrollment_type')}">
+          <div class="field-label">Enrollment Type</div>
+          ${editMode
+            ? `<select class="field-input" id="edit-enrollment_type">
+                ${ENROLL_CHOICES.map(k => `<option value="${k}" ${(c.enrollment_type || 'OpenEnrollment') === k ? 'selected' : ''}>${e(bvpEnrollDisplay(k))}</option>`).join('')}
+              </select>`
+            : `<div class="field-value">${e(bvpEnrollDisplay(c.enrollment_type || 'OpenEnrollment'))}</div>`}
         </div>
-        <div class="field-group bvp-money">
-          <div class="field-label">Comm. Premium</div>
-          <div class="field-value mono">${fmt$(c.comm_prem)}</div>
+        ${editMode ? `
+        <div class="field-group full${flagCls(flags, 'premium')}">
+          <div class="field-label">Premium amounts below are</div>
+          <select class="field-input" id="edit-premium_mode" onchange="premModeChanged()">
+            ${Object.entries(BVP_PREMIUM_MODES).map(([k, m]) => `<option value="${k}" ${k === 'monthly' ? 'selected' : ''}>${m.label}</option>`).join('')}
+          </select>
+          <div class="field-note">Enter the amounts the way you have them. They're saved as monthly. The client pays ${e((BVP_PREMIUM_MODES[premMode] || BVP_PREMIUM_MODES.monthly).label.toLowerCase())}.</div>
+        </div>` : ''}
+        <div class="field-group${flagCls(flags, 'curr_prem') || flagCls(flags, 'premium')}">
+          <div class="field-label">Current Premium${editMode ? '' : ' (monthly)'}</div>
+          ${editMode
+            ? `<input class="field-input" id="edit-curr_prem" type="number" step="0.01" min="0" value="${c.curr_prem ? Number(c.curr_prem).toFixed(2) : ''}"/>`
+            : `<div class="field-value mono">${fmt$(c.curr_prem)}</div>`}
         </div>
+        <div class="field-group bvp-money${flagCls(flags, 'comm_prem') || flagCls(flags, 'premium')}">
+          <div class="field-label">Comm. Premium${editMode ? '' : ' (monthly)'}</div>
+          ${editMode
+            ? `<input class="field-input" id="edit-comm_prem" type="number" step="0.01" min="0" value="${c.comm_prem ? Number(c.comm_prem).toFixed(2) : ''}"/>`
+            : `<div class="field-value mono">${fmt$(c.comm_prem)}</div>`}
+        </div>
+        ${!editMode && c.premium_mode && c.premium_mode !== 'monthly' ? `
+        <div class="field-group full"><div class="field-note">Pays ${e(BVP_PREMIUM_MODES[c.premium_mode].label.toLowerCase())}; amounts shown per month.</div></div>` : ''}
       </div>
     </div>
 
@@ -1404,12 +1548,12 @@ function renderPanel() {
       <div class="field-grid">
         <div class="field-group bvp-money">
           <div class="field-label">Current LTV</div>
-          <div class="field-value mono highlight">${fmtNPV(c.curr_npv)}</div>
+          <div class="field-value mono highlight">${attnFix(c) ? '<span class="excluded-val">Not counted until fixed</span>' : fmtNPV(c.curr_npv)}</div>
         </div>
         <div class="field-group bvp-money">
           <div class="field-label">Renewal LTV</div>
-          <div class="field-value mono highlight">${fmtNPV(c.ren_npv)}
-            ${c.ren_carrier ? `<span class="ren-npv-agent">Agent</span>` : ''}
+          <div class="field-value mono highlight">${attnFix(c) ? '<span class="excluded-val">Not counted until fixed</span>' : fmtNPV(c.ren_npv)}
+            ${c.ren_carrier && !attnFix(c) ? `<span class="ren-npv-agent">Agent</span>` : ''}
           </div>
         </div>
         <div class="field-group">
@@ -1420,7 +1564,7 @@ function renderPanel() {
                 ${renewalCarrierOptions(c.ren_carrier)}
               </select>`
             : `<div class="field-value">${c.ren_carrier
-                ? `${bvpCarrierDisplay(c.ren_carrier)}<span class="badge-ren-carrier">Agent</span>`
+                ? `${e(bvpCarrierDisplay(c.ren_carrier))}<span class="badge-ren-carrier">Agent</span>`
                 : '<span style="color:var(--text-muted)">Using current carrier</span>'}</div>`}
         </div>
         <div class="field-group">
@@ -1431,7 +1575,7 @@ function renderPanel() {
                 <option value="quarterly" ${(c.prem_mode||'annual')==='quarterly'?'selected':''}>Quarterly</option>
                 <option value="monthly"   ${(c.prem_mode||'annual')==='monthly'  ?'selected':''}>Monthly</option>
               </select>`
-            : `<div class="field-value"><span class="badge-prem-mode">${c.prem_mode || 'annual'}</span></div>`}
+            : `<div class="field-value"><span class="badge-prem-mode">${e(c.prem_mode || 'annual')}</span></div>`}
         </div>
         <div class="field-group">
           <div class="field-label">Renewal Premium</div>
@@ -1451,14 +1595,14 @@ function renderPanel() {
         <div class="field-group full">
           <div class="field-label">Email</div>
           ${editMode
-            ? `<input class="field-input" id="edit-email" type="email" value="${c.email || ''}" placeholder="email@example.com"/>`
-            : `<div class="field-value">${c.email ? `<a href="mailto:${c.email}" style="color:var(--emerald)">${c.email}</a>` : '—'}</div>`}
+            ? `<input class="field-input" id="edit-email" type="email" value="${e(c.email)}" placeholder="email@example.com"/>`
+            : `<div class="field-value">${c.email ? `<a href="mailto:${e(c.email)}" style="color:var(--emerald)">${e(c.email)}</a>` : '—'}</div>`}
         </div>
         <div class="field-group full">
           <div class="field-label">Phone</div>
           ${editMode
-            ? `<input class="field-input" id="edit-phone" type="tel" value="${c.phone || ''}" placeholder="(555) 000-0000"/>`
-            : `<div class="field-value">${c.phone ? `<a href="tel:${c.phone}" style="color:var(--emerald)">${c.phone}</a>` : '—'}</div>`}
+            ? `<input class="field-input" id="edit-phone" type="tel" value="${e(c.phone)}" placeholder="(555) 000-0000"/>`
+            : `<div class="field-value">${c.phone ? `<a href="tel:${e(c.phone)}" style="color:var(--emerald)">${e(c.phone)}</a>` : '—'}</div>`}
         </div>
       </div>
     </div>
@@ -1467,6 +1611,48 @@ function renderPanel() {
   document.getElementById('btn-save').style.display   = editMode ? 'flex' : 'none';
   document.getElementById('btn-cancel').style.display = editMode ? 'block' : 'none';
   document.getElementById('edit-toggle').style.display = editMode ? 'none' : 'block';
+}
+
+// The premium boxes show monthly amounts; switching "amounts are" to quarterly
+// (etc.) converts what's in the boxes so the agent can type the amount as they have it.
+let _lastPremMode = 'monthly';
+function premModeChanged() {
+  const sel = document.getElementById('edit-premium_mode');
+  const from = BVP_PREMIUM_MODES[_lastPremMode], to = BVP_PREMIUM_MODES[sel.value];
+  ['edit-curr_prem', 'edit-comm_prem'].forEach(id => {
+    const el = document.getElementById(id);
+    const v = parseFloat(el.value);
+    if (!isNaN(v)) el.value = (v * from.perYear / to.perYear).toFixed(2);
+  });
+  _lastPremMode = sel.value;
+}
+
+// "The premium is correct": clears the premium flag for this client.
+async function confirmPremium() {
+  if (!activeClient || BVP_READ_ONLY) return;
+  const { error } = await bvp.from('policies').update({ premium_checked: true }).eq('id', activeClient.id);
+  if (error) { showExportToast('⚠ Could not save: ' + error.message); return; }
+  activeClient.premium_checked = true;
+  await recomputeClient(activeClient);
+  showExportToast('Premium confirmed');
+}
+
+// After an edit: work out live fields, flags and values again for one client
+// and put it back in the table.
+async function recomputeClient(row) {
+  const fresh = bvpPreparePolicy({ ...row });
+  const [enriched] = await bvpEnrichPolicies(VIEW.agentId, [fresh],
+    Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10);
+  const updated = toClient(enriched);
+  const idx = allClients.findIndex(x => x.id === updated.id);
+  if (idx >= 0) allClients[idx] = updated;
+  refreshIssues();
+  activeClient = allClients[idx >= 0 ? idx : 0];
+  const fidx = filtered.findIndex(x => x.id === updated.id);
+  if (fidx >= 0) filtered[fidx] = activeClient;
+  renderAttentionBanner();
+  renderPanel();
+  renderTable();
 }
 
 function toggleEdit(on) {
@@ -1499,31 +1685,71 @@ async function clearPriorityOverride() {
 
 async function saveClient() {
   const btn = document.getElementById('btn-save');
+  const msgEl = () => document.getElementById('save-msg');
+  const fail = text => {
+    const msg = msgEl();
+    if (msg) { msg.textContent = text; msg.className = 'save-msg error'; }
+    btn.disabled = false; btn.textContent = 'Save changes';
+  };
   btn.disabled = true; btn.textContent = 'Saving...';
 
-  const newPriority = parseInt(document.getElementById('edit-priority')?.value);
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : null; };
+  const newPriority = parseInt(val('edit-priority'));
   const oldPriority = activeClient.priority;
-  const priorityChanged = newPriority && newPriority !== oldPriority;
+  const priorityChanged = !activeClient._loyaltyLocked && newPriority && newPriority !== oldPriority;
 
   // Normalize agent-entered renewal premium to annual based on prem_mode (stored annual;
   // the edit box shows it back per mode, so re-saving doesn't multiply it again)
-  const premMode   = document.getElementById('edit-prem_mode')?.value || 'annual';
+  const premMode   = val('edit-prem_mode') || 'annual';
   const premMulti  = renPremPeriods(premMode);
-  const renPremRaw = parseFloat(document.getElementById('edit-ren_prem')?.value) || null;
+  const renPremRaw = parseFloat(val('edit-ren_prem')) || null;
   const annualRenPrem = renPremRaw != null ? renPremRaw * premMulti : null;
+  const renCarrier = val('edit-ren_carrier') || null;
 
-  const renCarrier = document.getElementById('edit-ren_carrier')?.value || null;
+  // Fields that can be fixed here (2026-11-30). Premiums are typed in the
+  // chosen mode and saved monthly.
+  const amtMode = val('edit-premium_mode') || 'monthly';
+  const readPrem = id => { const v = bvpReadMoney(val(id)); return v != null && v > 0 ? bvpToMonthly(v, amtMode) : null; };
+  const dob     = val('edit-dob') || null;
+  const effDate = val('edit-eff_date') || null;
+  const state   = val('edit-issued_state') || null;
+  const currPrem = readPrem('edit-curr_prem');
+  const commPrem = readPrem('edit-comm_prem');
+  const todayStr = new Date().toLocaleDateString('en-CA');
+  if (dob && dob > todayStr) return fail('The birth date is in the future.');
+  if (dob && effDate && effDate < dob) return fail('The effective date is before the birth date.');
 
   const updates = {
-    first_name:  document.getElementById('edit-first_name')?.value.trim() || null,
-    last_name:   document.getElementById('edit-last_name')?.value.trim()  || null,
-    email:       document.getElementById('edit-email')?.value.trim()      || null,
-    phone:       document.getElementById('edit-phone')?.value.trim()      || null,
-    plan_type:   document.getElementById('edit-plan_type')?.value.trim()  || null,
+    first_name:  val('edit-first_name') || null,
+    last_name:   val('edit-last_name')  || null,
+    email:       val('edit-email')      || null,
+    phone:       val('edit-phone')      || null,
+    plan_type:   val('edit-plan_type')  || null,
     prem_mode:   premMode,
     ren_carrier: renCarrier || null,
     ren_prem:    annualRenPrem,
+    dob:             dob,
+    eff_date:        effDate,
+    eff_month:       effDate ? Number(effDate.slice(5, 7)) : activeClient.eff_month,
+    issued_state:    state || activeClient.issued_state || null,
+    enrollment_type: val('edit-enrollment_type') || activeClient.enrollment_type || 'OpenEnrollment',
+    curr_prem:       currPrem ?? 0,
+    comm_prem:       commPrem ?? 0,
   };
+  // A premium changed by the agent counts as checked.
+  const premChanged = Math.abs((updates.curr_prem || 0) - (Number(activeClient.curr_prem) || 0)) > 0.004
+                   || Math.abs((updates.comm_prem || 0) - (Number(activeClient.comm_prem) || 0)) > 0.004;
+  if (premChanged) updates.premium_checked = true;
+  // Values the upload couldn't read are dropped once the field has a value.
+  const raw = { ...(activeClient.upload_issues || {}) };
+  if (updates.dob) delete raw.dob;
+  if (updates.eff_date) delete raw.eff_date;
+  if (bvpNormalizeState(updates.issued_state)) delete raw.issued_state;
+  if (updates.curr_prem > 0) delete raw.curr_prem;
+  if (updates.comm_prem > 0) delete raw.comm_prem;
+  if (premChanged) delete raw.premium_mode;
+  if (updates.enrollment_type !== (activeClient.enrollment_type || 'OpenEnrollment')) delete raw.enrollment_type;
+  updates.upload_issues = Object.keys(raw).length ? raw : null;
 
   if (priorityChanged) {
     updates.priority             = newPriority;
@@ -1532,35 +1758,24 @@ async function saveClient() {
   }
 
   const { error } = await bvp.from('policies').update(updates).eq('id', activeClient.id);
+  if (error) return fail('Save failed: ' + error.message);
 
-  if (error) {
-    const msg = document.getElementById('save-msg');
-    msg.textContent = 'Save failed: ' + error.message;
-    msg.className = 'save-msg error';
-    btn.disabled = false; btn.textContent = 'Save changes';
-  } else {
-    // Update local state
+  editMode = false;
+  try {
+    await recomputeClient({ ...activeClient, ...updates });
+  } catch (e) {
+    console.error('recomputeClient', e);
     Object.assign(activeClient, updates);
-    activeClient.name = [updates.first_name, updates.last_name].filter(Boolean).join(' ') || null;
-    if (priorityChanged) {
-      activeClient.priority          = newPriority;
-      activeClient.priority_override = newPriority;
-    }
-    const idx = allClients.findIndex(c => c.id === activeClient.id);
-    if (idx >= 0) allClients[idx] = { ...activeClient };
-
-    // Also update filtered array — it holds separate references from allClients
-    const fidx = filtered.findIndex(c => c.id === activeClient.id);
-    if (fidx >= 0) filtered[fidx] = { ...activeClient };
-
-    editMode = false;
-    renderPanel();
-    renderTable();
-
-    const msg = document.getElementById('save-msg');
-    if (msg) { msg.textContent = '✓ Client updated successfully'; msg.className = 'save-msg success'; }
-    btn.disabled = false; btn.textContent = 'Save changes';
+    renderPanel(); renderTable();
   }
+  const msg = msgEl();
+  if (msg) {
+    msg.textContent = attnFix(activeClient)
+      ? '✓ Saved. This client still needs fixing (see above).'
+      : '✓ Client updated successfully';
+    msg.className = 'save-msg success';
+  }
+  btn.disabled = false; btn.textContent = 'Save changes';
 }
 
 
@@ -1774,6 +1989,7 @@ document.getElementById('filter-priority').addEventListener('change', applyFilte
 document.getElementById('filter-state').addEventListener('change', applyFilters);
 document.getElementById('filter-plan-type').addEventListener('change', applyFilters);
 document.getElementById('filter-gi').addEventListener('change', applyFilters);
+document.getElementById('filter-attention').addEventListener('change', applyFilters);
 
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {

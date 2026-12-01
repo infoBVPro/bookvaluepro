@@ -347,6 +347,18 @@ main {
 
 .file-remove:hover { color: var(--danger); background: #fce4ec; }
 
+
+/* ── PAYMENT MODE (2026-11-30) ── */
+.review-link { color: var(--emerald, #1a7a4c); font-weight: 600; text-decoration: underline; }
+.sheet-note { font-size: 12px; color: var(--ink-3); margin-top: 8px; }
+.sheet-note:empty { display: none; }
+.map-select { min-width: 0; }
+.mode-box { margin-top: 14px; background: #fff; border: 1px solid var(--cream-2); border-radius: var(--radius); padding: 12px 14px; }
+.mode-q { font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 8px; }
+.mode-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--ink-2); }
+.mode-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.mode-hint { font-size: 12px; color: var(--ink-3); margin-top: 8px; line-height: 1.45; }
+
 /* ── FIELD MAPPING ── */
 .mapping-section {
   display: none;
@@ -376,7 +388,7 @@ main {
 
 .mapping-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); /* long column names can't push the grid wider */
   gap: 10px;
 }
 
@@ -905,6 +917,19 @@ body { padding-left: 64px; }
       <div class="mapping-grid" id="mapping-grid">
         <!-- populated by JS -->
       </div>
+      <div class="sheet-note" id="sheet-note"></div>
+
+      <!-- How the premiums in this file are paid (2026-11-30) -->
+      <div class="mode-box" id="mode-box">
+        <div class="mode-q" id="mode-q">The premiums in this file are:</div>
+        <div class="mode-opts" role="radiogroup" aria-labelledby="mode-q">
+          <label><input type="radio" name="file-prem-mode" value="monthly" checked> Monthly</label>
+          <label><input type="radio" name="file-prem-mode" value="quarterly"> Quarterly</label>
+          <label><input type="radio" name="file-prem-mode" value="semiannual"> Semi-annual</label>
+          <label><input type="radio" name="file-prem-mode" value="annual"> Annual</label>
+        </div>
+        <div class="mode-hint" id="mode-hint">BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.</div>
+      </div>
     </div>
 
     <!-- Carrier mapping (Step 3) -->
@@ -994,6 +1019,8 @@ const OPTIONAL_FIELDS = [
   { key: 'Email',     label: 'Email',       required: false },
   { key: 'Phone',     label: 'Phone',       required: false },
   { key: 'PlanType',  label: 'Plan Type',   required: false },
+  { key: 'PremiumMode',    label: 'Payment Mode',    required: false },
+  { key: 'EnrollmentType', label: 'Enrollment Type', required: false },
 ];
 
 const ALL_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
@@ -1011,6 +1038,8 @@ const ALIASES = {
   Email:        ['email','email address','e-mail'],
   Phone:        ['phone','phone number','phonenumber','phone_number','telephone'],
   PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter'],
+  PremiumMode:  ['payment mode','paymentmode','pay mode','paymode','mode','billing mode','billingmode','premium mode','prem mode','frequency','billing frequency','payment frequency','pay frequency','modal','mode of payment','bill mode'],
+  EnrollmentType: ['enrollment type','enrollmenttype','enrollment','enroll type','underwriting type','uw type','issue type','application type','app type','enrollment method','underwriting class'],
 };
 
 // ── CARRIERS (loaded from the Supabase `carriers` table via bvp-supabase.js) ──
@@ -1087,6 +1116,8 @@ fileInput.addEventListener('change', e => {
 // ── FILE HANDLING ─────────────────────────────────────────────────────
 function handleFile(file) {
   state.file = file;
+  state.fileName = file.name;
+  state.sheetNote = '';
   const ext = file.name.split('.').pop().toLowerCase();
 
   // Preview
@@ -1114,28 +1145,106 @@ function handleFile(file) {
   }
 }
 
+// ── TABLE HELPERS (2026-11-30) ───────────────────────────────────────
+// Column names for a header row. Blank headers become "Column C" (by
+// spreadsheet letter) and repeated names get "(2)", "(3)", so every column
+// keeps its own position. (Dropping blank headers used to shift every later
+// column one place to the left.)
+function colLetter(i) { let s = ''; i++; while (i > 0) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; }
+function uniqueHeaders(raw) {
+  const seen = {};
+  return raw.map((h, i) => {
+    let name = String(h == null ? '' : h).replace(/\s+/g, ' ').trim() || `Column ${colLetter(i)}`;
+    if (seen[name.toLowerCase()]) name = `${name} (${++seen[name.toLowerCase()]})`;
+    else seen[name.toLowerCase()] = 1;
+    return name;
+  });
+}
+// How many of our fields a row of header text looks like.
+function headerScore(cells) {
+  const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const vals = cells.map(norm).filter(Boolean);
+  let n = 0;
+  for (const f of ALL_FIELDS) {
+    const al = [f.key, ...(ALIASES[f.key] || [])].map(a => a.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    if (vals.some(v => al.includes(v))) n++;
+  }
+  return n;
+}
+// The header row: the row near the top that looks most like column names
+// (title lines and blank rows above it are skipped).
+function findHeaderRow(rows, look = 20) {
+  let best = -1, bestScore = 0;
+  for (let i = 0; i < Math.min(look, rows.length); i++) {
+    const sc = headerScore(rows[i]);
+    if (sc > bestScore) { best = i; bestScore = sc; }
+  }
+  if (bestScore >= 2) return best;
+  // No recognizable names: the first row with 3+ filled cells.
+  for (let i = 0; i < Math.min(look, rows.length); i++) {
+    if (rows[i].filter(c => String(c).trim() !== '').length >= 3) return i;
+  }
+  return 0;
+}
+// Turns rows (arrays) into { headers, rows: [{header: value}] }. Columns that
+// have no header AND no values are dropped; everything else keeps its position.
+function tableFromArrays(data) {
+  const h = findHeaderRow(data);
+  const width = Math.max(0, ...data.map(r => r.length));
+  const rawHead = Array.from({ length: width }, (_, i) => data[h][i]);
+  const body = data.slice(h + 1).filter(r => r.some(c => String(c).trim() !== ''));
+  const keep = rawHead.map((x, i) => String(x == null ? '' : x).trim() !== '' || body.some(r => String(r[i] ?? '').trim() !== ''));
+  const names = uniqueHeaders(rawHead);
+  const cols = names.map((n, i) => ({ n, i })).filter(c => keep[c.i]);
+  const headerKey = cols.map(c => String(data[h][c.i] ?? '').trim().toLowerCase()).join('|');
+  const rows = body
+    .filter(r => cols.map(c => String(r[c.i] ?? '').trim().toLowerCase()).join('|') !== headerKey) // repeated header lines
+    .map(r => { const o = {}; cols.forEach(c => { o[c.n] = r[c.i] !== undefined && r[c.i] !== null ? String(r[c.i]).trim() : ''; }); return o; });
+  return { headers: cols.map(c => c.n), rows };
+}
+
+// CSV / tab / semicolon / pipe text → array of rows. Handles quoted values
+// with commas, quotes ("") and line breaks inside them.
+function parseDelimited(text) {
+  text = text.replace(/^﻿/, '');
+  const firstLine = text.split(/\r?\n/).find(l => l.trim()) || '';
+  const delim = [',', '\t', ';', '|'].map(d => [d, firstLine.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"' && cell.trim() === '') { q = true; cell = ''; }
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.map(r => r.map(c => c.trim())).filter(r => r.some(c => c !== ''));
+}
+
 function parseExcel(file) {
   const reader = new FileReader();
   reader.onload = e => {
     try {
       const wb = XLSX.read(e.target.result, { type: 'array' });
-      const sheetName = wb.SheetNames.find(n => /medsupp|medsup|customer|book/i.test(n)) || wb.SheetNames[0];
-      const ws = wb.Sheets[sheetName];
-      const data = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-      let headerRow = 0;
-      for (let i = 0; i < Math.min(5, data.length); i++) {
-        if (data[i].filter(c => c !== '').length >= 3) { headerRow = i; break; }
-      }
-      const headers = data[headerRow].map(h => String(h).trim()).filter(h => h);
-      const rawRows = data.slice(headerRow + 1).filter(r => r.some(c => c !== ''));
-      // Convert array rows to objects keyed by header name
-      state.rows = rawRows.map(r => {
-        const obj = {};
-        headers.forEach((h, i) => { obj[h] = r[i] !== undefined ? String(r[i]).trim() : ''; });
-        return obj;
-      });
+      // The sheet whose header looks most like a client list (ties: the named
+      // med supp / customer / book sheet, then the first sheet).
+      const sheets = wb.SheetNames.map((name, i) => {
+        const data = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+        const h = findHeaderRow(data);
+        return { name, data, score: headerScore(data[h] || []) * 10 + (/medsupp|med supp|medsup|customer|client|book/i.test(name) ? 5 : 0) - i * 0.01 };
+      }).filter(sh => sh.data.length);
+      if (!sheets.length) throw new Error('The workbook has no data.');
+      sheets.sort((a, b) => b.score - a.score);
+      const t = tableFromArrays(sheets[0].data);
+      state.rows = t.rows;
+      state.sheetNote = wb.SheetNames.length > 1 ? `Read the "${sheets[0].name}" sheet.` : '';
       showParsing(false);
-      onHeadersDetected(headers, state.rows.length);
+      onHeadersDetected(t.headers, state.rows.length);
     } catch(err) {
       showParsing(false);
       showValidation('error', 'Could not read Excel file', [err.message]);
@@ -1148,18 +1257,10 @@ function parseCSV(file) {
   const reader = new FileReader();
   reader.onload = e => {
     try {
-      const text = e.target.result;
-      const lines = text.split('\n').filter(l => l.trim());
-      const headers = lines[0].split(',').map(h => h.replace(/^["']|["']$/g, '').trim());
-      // Store actual row data as objects
-      state.rows = lines.slice(1).map(line => {
-        const vals = line.split(',').map(v => v.replace(/^["']|["']$/g, '').trim());
-        const obj = {};
-        headers.forEach((h, i) => { obj[h] = vals[i] || ''; });
-        return obj;
-      }).filter(row => Object.values(row).some(v => v !== ''));
+      const t = tableFromArrays(parseDelimited(e.target.result));
+      state.rows = t.rows;
       showParsing(false);
-      onHeadersDetected(headers, state.rows.length);
+      onHeadersDetected(t.headers, state.rows.length);
     } catch(err) {
       showParsing(false);
       showValidation('error', 'Could not read CSV file', [err.message]);
@@ -1219,16 +1320,40 @@ function parsePDF(file) {
 
       if (!allRows.length) throw new Error('No text found in PDF');
 
-      // 2. Determine column start positions from the first DATA row (not the header —
-      //    multi-word header labels like "Effective Date" sit closer together than
-      //    the gaps between columns, which throws off clustering).
-      const headerItems = allRows[0];
-      const sampleItems = allRows[1] || headerItems;
-      const colStarts = [];
-      sampleItems.forEach((it, i) => {
-        const gap = i === 0 ? Infinity : it.x0 - sampleItems[i - 1].x1;
-        if (gap > COL_GAP_THRESHOLD) colStarts.push(it.x0);
-      });
+      // 2. Find the header row: the line near the top that looks most like column
+      //    names (title lines above it are skipped). Words closer than 8px are
+      //    one phrase, so "Effective Date" reads as one name.
+      const phrases = items => {
+        const out = [];
+        items.forEach((it, i) => {
+          if (i && it.x0 - items[i - 1].x1 <= 8) out[out.length - 1] += ' ' + it.str;
+          else out.push(it.str);
+        });
+        return out;
+      };
+      let hIdx = 0, hScore = 0;
+      for (let i = 0; i < Math.min(40, allRows.length); i++) {
+        const sc = headerScore(phrases(allRows[i]));
+        if (sc > hScore) { hIdx = i; hScore = sc; }
+      }
+      const headerItems = allRows[hIdx];
+
+      // Column start positions come from a DATA row (multi-word header labels
+      // sit closer together than the gaps between columns): of the next few
+      // rows, the one split into the most columns.
+      const splitStarts = items => {
+        const starts = [];
+        items.forEach((it, i) => {
+          const gap = i === 0 ? Infinity : it.x0 - items[i - 1].x1;
+          if (gap > COL_GAP_THRESHOLD) starts.push(it.x0);
+        });
+        return starts;
+      };
+      let colStarts = splitStarts(allRows[hIdx + 1] || headerItems);
+      for (let i = hIdx + 2; i <= Math.min(hIdx + 6, allRows.length - 1); i++) {
+        const st = splitStarts(allRows[i]);
+        if (st.length > colStarts.length) colStarts = st;
+      }
       const colBounds = colStarts.map((x, i) =>
         i === colStarts.length - 1 ? Infinity : (x + colStarts[i + 1]) / 2
       );
@@ -1243,24 +1368,31 @@ function parsePDF(file) {
         return cells.map(c => c.join(' ').trim());
       }
 
-      const headers = rowToCells(headerItems).filter(Boolean);
-      const headerText = headers.join(' ');
+      const headerCells = rowToCells(headerItems);
+      const headers = uniqueHeaders(headerCells);
+      const headerText = headerCells.join(' ');
 
       showParsing(false);
 
-      if (headers.length < 2) {
+      if (headerCells.filter(Boolean).length < 2) {
         showValidation('warning', 'PDF parsed — manual mapping needed',
           ['We extracted text but couldn\'t auto-detect columns. Please map fields below.',
-           'For best results, use the Excel template or a CSV export.']);
+           'For best results, use an Excel or CSV export.']);
         onHeadersDetected(['Column A', 'Column B', 'Column C', 'Column D', 'Column E', 'Column F'], 0, true);
         return;
       }
 
-      // 3. Every row after the header becomes a data row, skipping the header
-      //    line where it repeats on later pages.
-      state.rows = allRows.slice(1)
+      // 3. Every row after the header becomes a data row, except repeated
+      //    header lines, page numbers, totals and lines with under 3 values.
+      state.rows = allRows.slice(hIdx + 1)
         .map(items => rowToCells(items))
-        .filter(cells => cells.join(' ').trim() !== headerText && cells.some(c => c !== ''))
+        .filter(cells => {
+          const line = cells.join(' ').trim();
+          if (!line || line === headerText) return false;
+          if (/^page\s+\d+(\s+of\s+\d+)?$/i.test(line) || /\bpage\s+\d+\s+of\s+\d+\b/i.test(line)) return false;
+          if (/^(grand\s+)?totals?\b/i.test(line)) return false;
+          return cells.filter(c => c !== '').length >= 3;
+        })
         .map(cells => {
           const obj = {};
           headers.forEach((h, i) => { obj[h] = cells[i] || ''; });
@@ -1287,14 +1419,18 @@ function onHeadersDetected(headers, rowCount, isManual = false) {
 
   // Auto-map
   state.mappings = {};
+  const used = new Set(); // one column per field
   for (const field of ALL_FIELDS) {
     const aliases = ALIASES[field.key] || [];
     const match = headers.find(h => {
+      if (used.has(h)) return false;
       const norm = h.toLowerCase().replace(/[^a-z0-9]/g, '');
       return norm === field.key.toLowerCase() || aliases.some(a => a.replace(/[^a-z0-9]/g, '') === norm);
     });
-    if (match) state.mappings[field.key] = match;
+    if (match) { state.mappings[field.key] = match; used.add(match); }
   }
+  const note = document.getElementById('sheet-note');
+  if (note) note.textContent = state.sheetNote || '';
 
   buildMappingUI();
   validateAndUpdate();
@@ -1370,7 +1506,20 @@ function updateRowStatus(key) {
 }
 
 // ── VALIDATION ────────────────────────────────────────────────────────
+// The payment-mode question: for every row when the file has no Payment Mode
+// column, or for rows where that column is blank or unreadable.
+function updateModeBox() {
+  const hasCol = !!state.mappings['PremiumMode'];
+  document.getElementById('mode-q').textContent = hasCol
+    ? 'When a row has no payment mode, its premium is:'
+    : 'The premiums in this file are:';
+  document.getElementById('mode-hint').textContent = (hasCol
+    ? `Each row's own payment mode (from "${state.mappings['PremiumMode']}") is used when it has one. `
+    : '') + 'BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.';
+}
+
 async function validateAndUpdate() {
+  updateModeBox();
   const missing = REQUIRED_FIELDS.filter(f => !state.mappings[f.key]);
 
   if (missing.length > 0) {
@@ -1552,7 +1701,9 @@ function showValidation(type, title, items) {
   if (items && items.length) {
     for (const item of items) {
       const li = document.createElement('li');
-      li.textContent = item;
+      // Plain text, or { html } for a line we write ourselves (e.g. links).
+      if (item && typeof item === 'object' && item.html) li.innerHTML = item.html;
+      else li.textContent = item;
       valList.appendChild(li);
     }
     valList.style.display = 'block';
@@ -1666,28 +1817,9 @@ async function _doUpload(mode, versionName) {
     const VALUATION = new Date(); // today's date — always current
 
     // ── Helper functions ──────────────────────────────────────────
-    // Strips currency symbols, thousands separators, and stray whitespace
-    // before parsing — parseFloat("$183.22") is NaN, and NaN || 0 silently
-    // becomes 0, which is why premiums were coming through blank.
-    function parseMoney(val) {
-      if (val === null || val === undefined || val === '') return 0;
-      const cleaned = String(val).replace(/[^0-9.\-]/g, '');
-      const num = parseFloat(cleaned);
-      return isNaN(num) ? 0 : num;
-    }
-    function parseDate(val) {
-      if (!val || val === '') return null;
-      // Handle Excel serial number dates (e.g. 21035)
-      if (!isNaN(val) && Number(val) > 10000) {
-        const excelEpoch = new Date(1899, 11, 30);
-        const d = new Date(excelEpoch.getTime() + Number(val) * 86400000);
-        return d.toISOString().split('T')[0];
-      }
-      // Handle string dates
-      const d = new Date(val);
-      if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
-      return null;
-    }
+    // Dates and money are read by the shared readers in bvp-supabase.js
+    // (bvpReadDate / bvpReadMoney), the same ones the Clients page uses.
+    const parseDate = (val, kind) => bvpReadDate(val, kind);
     function issueAge(dobStr, effDateStr) {
       if (!dobStr || !effDateStr) return null;
       const dob = new Date(dobStr);
@@ -1781,26 +1913,54 @@ async function _doUpload(mode, versionName) {
 
     showParsing(true, 'Building policy records…');
     const badStates = []; // rows whose state isn't a recognized US state / DC
+    // How the file's premiums are paid: the radio choice, used for every row
+    // without its own (readable) payment mode.
+    const fileMode = (document.querySelector('input[name="file-prem-mode"]:checked') || {}).value || 'monthly';
+    // Number codes in a Payment Mode column: any 3 or 6 means "months between
+    // payments" (1 = monthly … 12 = annual); otherwise payments per year.
+    const modeNums = (state.rows || []).map(r => String(mapped(r, 'PremiumMode') ?? '').trim()).filter(v => /^\d+$/.test(v));
+    const modeScheme = modeNums.some(v => v === '3' || v === '6') ? 'months' : 'perYear';
+
     const policies = (state.rows || []).map((row, i) => {
       const carrier    = resolveCarrier(row);
+      const issues     = {}; // raw text of values that couldn't be read (shown on the Clients page)
+      const rawOf      = key => { const v = mapped(row, key); return v == null ? '' : String(v).trim(); };
+
       const rawState   = mapped(row, 'IssuedState');
       // "Texas", "tx", "TX " → "TX". Anything that isn't a state is kept as
       // written (so the agent can see it) and reported after the upload.
       const stateCode  = bvpNormalizeState(rawState) || (rawState ? String(rawState).trim().toUpperCase() : null);
-      if (!bvpNormalizeState(rawState)) badStates.push({ row: i + 1, value: rawState == null ? '' : String(rawState).trim() });
-      const dobStr     = parseDate(mapped(row, 'DOB') || null);
-      const effDateStr = parseDate(mapped(row, 'EffectiveDte') || null);
+      if (!bvpNormalizeState(rawState)) { badStates.push({ row: i + 1, value: rawState == null ? '' : String(rawState).trim() }); if (rawOf('IssuedState')) issues.issued_state = rawOf('IssuedState'); }
+
+      const dobStr     = parseDate(mapped(row, 'DOB'), 'dob');
+      if (!dobStr && rawOf('DOB')) issues.dob = rawOf('DOB');
+      const effDateStr = parseDate(mapped(row, 'EffectiveDte'), 'eff');
+      if (!effDateStr && rawOf('EffectiveDte')) issues.eff_date = rawOf('EffectiveDte');
       const currDurYr  = durationYr(effDateStr);
 
+      // Enrollment type of the current policy (optional column; Open Enrollment when blank).
+      const rawEnroll      = rawOf('EnrollmentType');
+      const enrollmentType = bvpEnrollmentTypeOf(rawEnroll) || 'OpenEnrollment';
+      if (rawEnroll && !bvpEnrollmentTypeOf(rawEnroll)) issues.enrollment_type = rawEnroll;
+
       // Priority calculated from business rules — not an input field
-      const priority = calcPriority(dobStr, effDateStr, currDurYr);
+      const priority = calcPriority(dobStr, effDateStr, currDurYr, enrollmentType);
 
       // Normalize plan type and look up the correct commission rate schedule
       const planTypeVal    = mapped(row, 'PlanType') || null;
       const plan           = bvpNormalizePlan(planTypeVal);
-      const enrollmentType = mapped(row, 'EnrollmentType') || 'OpenEnrollment';
       const curr_pcts    = buildRateArray(carrier, stateCode, plan, enrollmentType);
       const ren_pcts     = curr_pcts.slice(); // same inputs → same schedule
+
+      // Premiums: the row's payment mode, else the file's; stored MONTHLY.
+      const rawMode  = rawOf('PremiumMode');
+      const rowMode  = bvpPremiumModeOf(rawMode, modeScheme);
+      if (rawMode && !rowMode) issues.premium_mode = rawMode;
+      const premMode = rowMode || fileMode;
+      const commAmt  = bvpReadMoney(mapped(row, 'CommPremium'));
+      const currAmt  = bvpReadMoney(mapped(row, 'CurrPremium'));
+      if (!(commAmt > 0) && rawOf('CommPremium')) issues.comm_prem = rawOf('CommPremium');
+      if (!(currAmt > 0) && rawOf('CurrPremium')) issues.curr_prem = rawOf('CurrPremium');
 
       return {
         policy_idx:      i + 1,
@@ -1819,14 +1979,23 @@ async function _doUpload(mode, versionName) {
         enrollment_type: enrollmentType,
         priority,
         calc_priority:   priority,
-        comm_prem:       parseMoney(mapped(row, 'CommPremium')),
-        curr_prem:       parseMoney(mapped(row, 'CurrPremium')),
+        comm_prem:       commAmt > 0 ? bvpToMonthly(commAmt, premMode) : 0,
+        curr_prem:       currAmt > 0 ? bvpToMonthly(currAmt, premMode) : 0,
+        premium_mode:    premMode,
+        premium_checked: false,
+        upload_issues:   Object.keys(issues).length ? issues : null,
         curr_pcts,
         ren_pcts,
         curr_npv:        null,
         ren_npv:         null,
       };
     });
+
+    // What the Clients page will flag, worked out now for the upload summary.
+    const flagged = policies.map(p => bvpPreparePolicy({ ...p }));
+    bvpMarkDuplicates(flagged);
+    const needFix   = flagged.filter(p => p._excluded).length;
+    const needCheck = flagged.filter(p => !p._excluded && p._issues.check.length).length;
 
     showParsing(true, 'Saving to your account…');
     const book = await bvpUploadBook(
@@ -1850,21 +2019,22 @@ async function _doUpload(mode, versionName) {
     const reapplied = await bvpReapplyPriorityOverrides(bvpSession.user.id, book);
     showParsing(false);
 
-    const successNotes = ['Redirecting to your dashboard…'];
-    if (badStates.length) {
-      const shown = badStates.slice(0, 5).map(b => `row ${b.row} ("${b.value || 'blank'}")`).join(', ');
-      successNotes.unshift(`⚠ ${badStates.length} client${badStates.length > 1 ? 's have' : ' has'} a state we didn't recognize: ${shown}${badStates.length > 5 ? ', …' : ''}. Their values show $0. Fix the state in your file and upload it again.`);
-    }
+    const successNotes = [];
+    if (needFix) successNotes.push(`⚠ ${needFix} client${needFix > 1 ? 's need' : ' needs'} fixing (for example a missing birth date or premium). ${needFix > 1 ? "They aren't" : "It isn't"} counted in your book value until fixed on the Clients page.`);
+    if (needCheck) successNotes.push(`⚠ ${needCheck} client${needCheck > 1 ? 's have' : ' has'} something to check (for example a premium that doesn't look monthly). ${needCheck > 1 ? 'They are' : 'It is'} counted, and flagged on the Clients page.`);
     if (reapplied.applied > 0) successNotes.unshift(`✏ ${reapplied.applied} manual priority override${reapplied.applied > 1 ? 's' : ''} restored`);
     if (reapplied.skipped > 0) successNotes.unshift(`⚠ ${reapplied.skipped} manual priority override${reapplied.skipped > 1 ? 's were' : ' was'} not restored because more than one client had the same name, birth date, carrier, effective date and state. Set ${reapplied.skipped > 1 ? 'them' : 'it'} again on the Clients page.`);
 
-    showValidation('success',
-      `${policies.length} policies uploaded successfully`,
-      successNotes
-    );
     btnAnalyze.disabled = true;
-    // Give the agent time to read any warnings before moving on.
-    setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, successNotes.some(n => n.startsWith('⚠')) ? 12000 : 1500);
+    if (needFix || needCheck) {
+      // Something to review: let the agent go straight to those clients.
+      successNotes.push({ html: '<a href="bookvaluepro-clients.html?attention=1" class="review-link">Review these clients →</a> &nbsp; <a href="bookvaluepro-dashboard.html" class="review-link">Go to your dashboard</a>' });
+      showValidation('success', `${policies.length} policies uploaded`, successNotes);
+    } else {
+      successNotes.push('Redirecting to your dashboard…');
+      showValidation('success', `${policies.length} policies uploaded successfully`, successNotes);
+      setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, 1500);
+    }
 
   } catch (err) {
     console.error(err);

@@ -77,18 +77,155 @@ function bvpEnrollDisplay(key) {
 }
 
 // Maps a policy's plan_type string to the commission_rates plan key.
-// Keys match the plans table: 'A', 'F', 'G', 'HD F', 'HD G', 'N'
-// Falls back to 'G' (most common) when plan_type is missing or unrecognized.
+// Keys match the plans table: 'A', 'F', 'G', 'HD F', 'HD G', 'N'.
+// bvpPlanKey returns null when the plan is missing or isn't one of those
+// (the Clients page flags it); bvpNormalizePlan falls back to 'G' for the math.
+// Understands "Plan G", "G", "PLAN-G", "High Deductible Plan G", "HDG", "HD-G",
+// "Medicare Supplement Plan N", "G - High Deductible".
+function bvpPlanKey(planType) {
+  if (!planType) return null;
+  let s = String(planType).toUpperCase()
+    .replace(/MEDICARE\s+SUPPLEMENT|MED\s*SUPP?\b|\bPLAN\b/g, ' ')
+    .replace(/[^A-Z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  const compact = s.replace(/\s/g, '');
+  let m = compact.match(/^HD([FG])$/) || compact.match(/^([FG])HD$/);
+  if (m) return 'HD ' + m[1];
+  const hd = /HIGH\s*DEDUCTIBLE|\bHI\s*DED|\bHD\b/.test(s);
+  const letters = s.replace(/HIGH\s*DEDUCTIBLE|\bHI\s*DED\w*|\bHD\b/g, ' ').split(' ').filter(t => /^[A-N]$/.test(t));
+  if (letters.length !== 1) return null;
+  const L = letters[0];
+  if (hd) return (L === 'F' || L === 'G') ? 'HD ' + L : null;
+  return ['A', 'F', 'G', 'N'].includes(L) ? L : null;
+}
 function bvpNormalizePlan(planType) {
-  if (!planType) return 'G';
-  const p = planType.trim().toUpperCase();
-  if (p === 'A'    || p === 'PLAN A')                                                  return 'A';
-  if (p === 'F'    || p === 'PLAN F')                                                  return 'F';
-  if (p === 'G'    || p === 'PLAN G')                                                  return 'G';
-  if (p === 'N'    || p === 'PLAN N')                                                  return 'N';
-  if (p === 'HD F' || p === 'PLAN HD F' || p === 'HDF' || p === 'HIGH DEDUCTIBLE F')  return 'HD F';
-  if (p === 'HD G' || p === 'PLAN HD G' || p === 'HDG' || p === 'HIGH DEDUCTIBLE G')  return 'HD G';
-  return 'G';
+  return bvpPlanKey(planType) || 'G';
+}
+
+// Text from a file or a user, made safe to put inside HTML.
+function bvpEsc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ── UPLOAD / EDIT VALUE READERS (2026-11-30) ──────────────────
+// Shared by the Upload page and the Clients page so a value typed in either
+// place is read the same way.
+
+// How a client pays. comm_prem / curr_prem are always stored MONTHLY.
+const BVP_PREMIUM_MODES = {
+  monthly:    { label: 'Monthly',     perYear: 12 },
+  quarterly:  { label: 'Quarterly',   perYear: 4  },
+  semiannual: { label: 'Semi-annual', perYear: 2  },
+  annual:     { label: 'Annual',      perYear: 1  },
+};
+// "M", "Mo", "Monthly", "12", "EFT monthly" → 'monthly'; "Q"/"Qtrly"/"4" → 'quarterly';
+// "S", "SA", "Semi-Annual", "Half yearly", "2" → 'semiannual'; "A", "Ann", "Yearly", "1" → 'annual'.
+// Number codes mean different things in different systems: payments per year
+// (12 = monthly, 1 = annual) or months between payments (1 = monthly, 12 = annual).
+// numberScheme: 'perYear' (default) or 'months'; the Upload page picks it from
+// the whole column (any 3 or 6 means months between payments).
+// EFT / ACH / PAC / bank draft are monthly drafts.
+function bvpPremiumModeOf(raw, numberScheme = 'perYear') {
+  if (raw == null) return null;
+  const s = String(raw).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    const map = numberScheme === 'months' ? { 1: 'monthly', 3: 'quarterly', 6: 'semiannual', 12: 'annual' }
+                                          : { 12: 'monthly', 4: 'quarterly', 2: 'semiannual', 1: 'annual' };
+    return map[n] || null;
+  }
+  if (/^(m|mo|mon|mth|mthly|month|monthly)$/.test(s) || /\bmonth|\beft\b|\bach\b|\bpac\b|bank draft|\bdraft/.test(s)) return 'monthly';
+  if (/^(q|qtr|qtrly|quarter|quarterly)$/.test(s) || /\bquarter/.test(s)) return 'quarterly';
+  if (/^(s|sa|semi|semi annual|semiannual|semi annually|half|half year|half yearly|biannual|bi annual)$/.test(s) || /\bsemi\b|\bsemi ?annual|\bhalf/.test(s)) return 'semiannual';
+  if (/^(a|an|ann|annual|annually|year|yearly|yr)$/.test(s) || /\bannual|\byear/.test(s)) return 'annual';
+  return null;
+}
+// An amount paid per `mode` as a monthly amount.
+function bvpToMonthly(amount, mode) {
+  const m = BVP_PREMIUM_MODES[mode] || BVP_PREMIUM_MODES.monthly;
+  return amount == null ? null : Math.round(amount * m.perYear / 12 * 100) / 100;
+}
+
+// "OE", "Open Enrollment", "UW", "Underwritten", "Full underwriting", "State GI",
+// "Birthday rule", "GI", "Guaranteed Issue", "Federal GI", "Disabled", "Under 65"
+// → the enrollment_types key. Plain "GI" means federal guaranteed issue.
+function bvpEnrollmentTypeOf(raw) {
+  if (raw == null) return null;
+  const s = String(raw).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!s) return null;
+  if (/disab|under 65|u65|\bssdi\b/.test(s)) return 'Disabled';
+  if (/state|birthday|anniversary rule|\bsgi\b/.test(s)) return 'StateGuaranteedIssue';
+  if (/^(gi|fgi)$|guarant|federal/.test(s)) return 'FederalGuaranteedIssue';
+  if (/^(oe|oep|open)$|open enrol/.test(s)) return 'OpenEnrollment';
+  if (/^(uw|u w|mu)$|underwr|medical/.test(s)) return 'Underwritten';
+  return null;
+}
+// Enrollment types that always sit in Loyalty Watch (Josh, 2026-11-30).
+const BVP_LOYALTY_ONLY_TYPES = ['FederalGuaranteedIssue', 'Disabled'];
+
+// Money from text: "$1,234.56", "1234.5", "(12.00)". Blank or unreadable → null.
+function bvpReadMoney(val) {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number') return isFinite(val) ? val : null;
+  const s = String(val).trim();
+  if (!s) return null;
+  const neg = /^\(.*\)$/.test(s) || /^-/.test(s);
+  const cleaned = s.replace(/[^0-9.]/g, '');
+  if (!cleaned || (cleaned.match(/\./g) || []).length > 1) return null;
+  const n = parseFloat(cleaned);
+  return isNaN(n) ? null : (neg ? -n : n);
+}
+
+// A date as 'YYYY-MM-DD', or null when it can't be read. Accepts:
+//   2026-01-15 · 1/15/1949 · 01-15-1949 · 1.15.1949 · Jan 15 1949 · 15-Jan-1949 ·
+//   19490115 · Excel date numbers (e.g. 17913) · Date objects.
+// Day-first (15/01/1949) is used only when the first number can't be a month.
+// Two-digit years: a birth date ('dob') is always in the past (49 → 1949);
+// other dates go to the nearest century that isn't more than 2 years ahead.
+function bvpReadDate(val, kind = 'date') {
+  if (val === null || val === undefined || val === '') return null;
+  const today = new Date();
+  const ymd = (y, m, d) => {
+    if (!(y >= 1850 && y <= 2200 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCMonth() !== m - 1) return null; // e.g. Feb 30
+    return dt.toISOString().slice(0, 10);
+  };
+  const fullYear = y2 => {
+    if (y2 >= 100) return y2;
+    const nowY = today.getFullYear();
+    let y = 2000 + y2;
+    if (kind === 'dob') { if (y > nowY) y -= 100; }
+    else if (y > nowY + 2) y -= 100;
+    return y;
+  };
+  if (val instanceof Date) return isNaN(val) ? null : ymd(val.getFullYear(), val.getMonth() + 1, val.getDate());
+  const s = String(val).trim();
+  let m;
+  // Excel serial day number (days since 1899-12-30), e.g. 17913 = 1949-01-15.
+  if ((/^\d{5}(\.\d+)?$/.test(s) || (/^\d{4}(\.\d+)?$/.test(s) && Number(s) > 2200)) && Number(s) < 80000) {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 864e5);
+    return d.toISOString().slice(0, 10);
+  }
+  if ((m = s.match(/^(\d{4})(\d{2})(\d{2})$/))) return ymd(+m[1], +m[2], +m[3]);                    // 19490115
+  if ((m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T].*)?$/))) return ymd(+m[1], +m[2], +m[3]); // 1949-01-15
+  if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:[ T].*)?$/))) {                      // 1/15/49
+    let a = +m[1], b = +m[2];
+    const y = fullYear(+m[3]);
+    if (a > 12 && b <= 12) [a, b] = [b, a];  // day first
+    return ymd(y, a, b);
+  }
+  const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  if ((m = s.match(/^(\d{1,2})[\s-]+([a-z]{3,})\.?[\s-,]+(\d{2}|\d{4})$/i))) {                           // 15-Jan-1949
+    const mi = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase());
+    return mi < 0 ? null : ymd(fullYear(+m[3]), mi + 1, +m[1]);
+  }
+  if ((m = s.match(/^([a-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{2}|\d{4})$/i))) {                                // Jan 15, 1949
+    const mi = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
+    return mi < 0 ? null : ymd(fullYear(+m[3]), mi + 1, +m[2]);
+  }
+  return null;
 }
 
 // ── CARRIERS ──────────────────────────────────────────────────
@@ -883,7 +1020,9 @@ function bvpDurationYr(effDateStr, asOf = new Date()) {
   return Math.max(1, yrs + 1);
 }
 
-function bvpCalcPriority(dobStr, effDateStr, durYr) {
+function bvpCalcPriority(dobStr, effDateStr, durYr, enrollmentType = null) {
+  // Federal GI and Disabled enrollees are always Loyalty Watch (Josh, 2026-11-30).
+  if (BVP_LOYALTY_ONLY_TYPES.includes(enrollmentType)) return 3;
   const iAge = bvpIssueAge(dobStr, effDateStr);
   if (iAge === null) return BVP_PRIORITY_NO_DATA;
   if (iAge < BVP_PRIORITY_MIN_AGE || iAge > BVP_PRIORITY_MAX_AGE) return 3;
@@ -900,21 +1039,89 @@ function bvpApplyLiveFields(p, asOf = new Date()) {
   if (age !== null) p.attained_age = age;
   const dur = bvpDurationYr(p.eff_date, asOf);
   if (dur !== null) p.duration_yr = dur;
-  if (p.dob && p.eff_date) p.calc_priority = bvpCalcPriority(p.dob, p.eff_date, p.duration_yr);
-  p.priority = p.priority_override != null ? Number(p.priority_override) : (p.calc_priority ?? p.priority);
+  if ((p.dob && p.eff_date) || BVP_LOYALTY_ONLY_TYPES.includes(p.enrollment_type)) {
+    p.calc_priority = bvpCalcPriority(p.dob, p.eff_date, p.duration_yr, p.enrollment_type);
+  }
+  // Federal GI / Disabled: always Loyalty Watch, even over a manual override.
+  p._loyaltyLocked = BVP_LOYALTY_ONLY_TYPES.includes(p.enrollment_type);
+  p.priority = p._loyaltyLocked ? 3
+    : p.priority_override != null ? Number(p.priority_override) : (p.calc_priority ?? p.priority);
+  return p;
+}
+
+// ── DATA QUALITY (2026-11-30) ─────────────────────────────────
+// Problems with a client's data, worked out live from what's on file.
+//   fix   – the client can't be valued. They're left out of book value (their
+//           values are $0) until the agent fixes them on the Clients page.
+//   check – the client is valued, but something looks off and is flagged.
+// Each item: { field, text }. `field` is the Clients-page field to fix.
+const BVP_PREMIUM_MIN = 25;    // monthly Med Supp premium outside this range is flagged
+const BVP_PREMIUM_MAX = 1000;
+
+function bvpClientIssues(p, today = new Date()) {
+  const fix = [], check = [];
+  const raw = (p.upload_issues && typeof p.upload_issues === 'object') ? p.upload_issues : {};
+  const said = k => raw[k] != null && String(raw[k]).trim() !== '' ? ` (the file said "${String(raw[k]).trim()}")` : '';
+  const todayStr = new Date(today.getTime() - today.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+
+  if (!p.dob) fix.push({ field: 'dob', text: `Birth date is missing or couldn't be read${said('dob')}` });
+  if (!p.eff_date) fix.push({ field: 'eff_date', text: `Effective date is missing or couldn't be read${said('eff_date')}` });
+  if (p.dob && p.dob > todayStr) fix.push({ field: 'dob', text: 'Birth date is in the future' });
+  else if (p.dob && bvpAttainedAge(p.dob, today) > 110) fix.push({ field: 'dob', text: `Birth date makes the client ${bvpAttainedAge(p.dob, today)}` });
+  if (p.dob && p.eff_date && p.eff_date < p.dob) fix.push({ field: 'eff_date', text: 'Effective date is before the birth date' });
+  if (!bvpNormalizeState(p.issued_state)) fix.push({ field: 'issued_state', text: `State is missing or isn't a US state${said('issued_state') || (p.issued_state ? ` ("${p.issued_state}")` : '')}` });
+  if (!(Number(p.curr_prem) > 0)) fix.push({ field: 'curr_prem', text: `Current premium is missing${said('curr_prem')}` });
+  if (!(Number(p.comm_prem) > 0)) fix.push({ field: 'comm_prem', text: `Commissionable premium is missing${said('comm_prem')}` });
+
+  if (!p.premium_checked) {
+    const odd = v => Number(v) > 0 && (Number(v) < BVP_PREMIUM_MIN || Number(v) > BVP_PREMIUM_MAX);
+    if (odd(p.curr_prem) || odd(p.comm_prem)) {
+      check.push({ field: 'premium', text: `Premium looks unusual for a monthly Med Supp premium ($${Number(odd(p.curr_prem) ? p.curr_prem : p.comm_prem).toFixed(2)}/mo). It may be quarterly or annual. Correct it, or confirm it's right.` });
+    } else if (raw.premium_mode) {
+      check.push({ field: 'premium', text: `Payment mode "${raw.premium_mode}" wasn't recognized, so the premium was read as ${(BVP_PREMIUM_MODES[p.premium_mode] || BVP_PREMIUM_MODES.monthly).label.toLowerCase()}. Check it, or confirm it's right.` });
+    }
+  }
+  if (!bvpPlanKey(p.plan_type)) check.push({ field: 'plan_type', text: p.plan_type ? `Plan "${p.plan_type}" isn't one the site values (A, F, G, HD F, HD G, N), so it's valued as Plan G` : 'Plan type is missing, so it\'s valued as Plan G' });
+  if (raw.enrollment_type) check.push({ field: 'enrollment_type', text: `Enrollment type "${raw.enrollment_type}" wasn't recognized, so it's set to Open Enrollment` });
+  if (p.eff_date) {
+    const ahead = new Date(today); ahead.setMonth(ahead.getMonth() + 18);
+    if (p.eff_date > ahead.toISOString().slice(0, 10)) check.push({ field: 'eff_date', text: 'Effective date is more than 18 months away' });
+  }
+  return { fix, check };
+}
+
+// Adds a "possible duplicate" check to clients that match another client in the
+// same book (same name, birth date, carrier, effective date and state).
+function bvpMarkDuplicates(policies) {
+  const groups = new Map();
+  policies.forEach(p => { const k = bvpClientKey(p); if (k) (groups.get(k) || groups.set(k, []).get(k)).push(p); });
+  groups.forEach(list => {
+    if (list.length < 2) return;
+    list.forEach(p => p._issues.check.push({ field: null,
+      text: `Possible duplicate: ${list.length} clients have the same name, birth date, carrier, effective date and state (policy #${list.filter(o => o !== p).map(o => o.policy_idx).join(', #')})` }));
+  });
+}
+
+// Live fields + data-quality flags for one row (also used after an edit).
+function bvpPreparePolicy(p, asOf = new Date()) {
+  bvpApplyLiveFields(p, asOf);
+  p._issues = bvpClientIssues(p, asOf);
+  p._excluded = p._issues.fix.length > 0;
   return p;
 }
 
 // ── POLICIES ─────────────────────────────────────────────────
+// Pages through the whole book (a single request stops at 1,000 rows).
 async function bvpGetPolicies(bookId) {
-  const { data, error } = await bvp
-    .from('policies').select('*').eq('book_id', bookId)
-    .order('priority').order('policy_idx');
-  if (error) { console.error('bvpGetPolicies:', error); return []; }
+  let data;
+  try {
+    data = await _bvpFetchAllRows(opts => bvp.from('policies').select('*', opts).eq('book_id', bookId)
+      .order('priority').order('policy_idx'));
+  } catch (error) { console.error('bvpGetPolicies:', error); return []; }
   const now = new Date();
-  return (data || [])
-    .map(p => bvpApplyLiveFields(p, now))
-    .sort((a, b) => (a.priority || 9) - (b.priority || 9) || (a.policy_idx || 0) - (b.policy_idx || 0));
+  const rows = (data || []).map(p => bvpPreparePolicy(p, now));
+  bvpMarkDuplicates(rows);
+  return rows.sort((a, b) => (a.priority || 9) - (b.priority || 9) || (a.policy_idx || 0) - (b.policy_idx || 0));
 }
 
 // ── COMMISSION RATES ──────────────────────────────────────────
@@ -1307,7 +1514,9 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
   function getRates(carrier, state, plan, enrollmentType) {
     const memoKey = ['R', carrier, state, plan, enrollmentType].join('|');
     if (_rateMemo.has(memoKey)) return _rateMemo.get(memoKey);
-    const hit = bvpFindRateRows(ratePool, generic, carrier, state, plan, enrollmentType);
+    // GI / Disabled business keeps its own schedule, even when it's 0%.
+    const hit = bvpFindRateRows(ratePool, generic, carrier, state, plan, enrollmentType,
+      { keepZero: BVP_GI_TYPES.includes(enrollmentType) });
     const found = hit.rows.length ? rateArray(hit.rows) : ZERO;
     if (!hit.rows.length && !loaSelf) console.warn('bvpEnrichPolicies: no rates found for', carrier, state, plan, enrollmentType);
     _rateMemo.set(memoKey, found);
@@ -1340,7 +1549,8 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
     const carrier      = p.company      || generic;
     const state        = p.issued_state || null;
     const plan         = bvpNormalizePlan(p.plan_type);
-    const enrollType   = 'OpenEnrollment'; // enrollment type stored on policy; default to OE
+    // How the client's CURRENT policy was written (Open Enrollment when not on file).
+    const enrollType   = BVP_ENROLLMENT_TYPES.includes(p.enrollment_type) ? p.enrollment_type : 'OpenEnrollment';
     // A replacement policy is assumed to be UNDERWRITTEN (Josh, 2026-11-02): carriers pay more
     // for underwritten business than GI, and the agent's goal is to get the client approved.
     const renEnrollType = 'Underwritten';
@@ -1360,7 +1570,14 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
     const gi = giRules ? bvpEvaluateGI(live, giRules) : undefined;
 
     // All commission math for one share of the commission.
+    // A client whose data needs fixing (bvpClientIssues 'fix') is left out of
+    // book value: every value is $0 until the agent fixes it on the Clients page.
+    const excluded = p._excluded === true;
     function run(sh) {
+      if (excluded) {
+        const z = timing.payT.map(() => 0);
+        return { curr_npv: 0, ren_npv: 0, gi_ren_npv: (gi && gi.hasRight) ? 0 : null, payCurrRates: z, payRenRates: z };
+      }
       const currSched = scaleRates(getRates(carrier, state, plan, enrollType), sh);
       const renSched  = scaleRates(getRates(renCarrier, state, plan, renEnrollType), sh);
 
