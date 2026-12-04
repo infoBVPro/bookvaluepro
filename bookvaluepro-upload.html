@@ -348,6 +348,31 @@ main {
 .file-remove:hover { color: var(--danger); background: #fce4ec; }
 
 
+/* ── UPLOAD TYPES, STEPS, WHAT YOU NEED (2026-12-04) ── */
+.type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 26px; }
+.type-card { text-align: left; font: inherit; background: #fff; border: 1.5px solid var(--cream-2); border-radius: var(--radius); padding: 13px 15px; cursor: pointer; transition: border-color .15s, box-shadow .15s; display: flex; flex-direction: column; gap: 4px; }
+.type-card:hover { border-color: var(--green-light, #7abf9a); }
+.type-card.selected { border-color: var(--green, #1a5c3a); box-shadow: 0 0 0 3px rgba(26,92,58,0.10); }
+.type-card .tc-title { font-size: 14px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.type-card .tc-desc { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
+.type-card.soon .tc-title { color: var(--ink-2); }
+.soon-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #8a6100; background: #fff4d6; border: 1px solid #f0d9a6; border-radius: 5px; padding: 1px 6px; }
+.soon-panel { display: none; background: #fff; border: 1px solid var(--cream-2); border-radius: var(--radius); padding: 22px 20px; text-align: center; }
+.soon-panel.visible { display: block; }
+.soon-panel h2 { font-size: 17px; margin: 0 0 6px; color: var(--ink); }
+.soon-panel p { font-size: 13.5px; color: var(--ink-3); margin: 0; line-height: 1.5; }
+.need-box { background: #fff; border: 1px solid var(--cream-2); border-radius: var(--radius); padding: 14px 16px; margin: 0 0 18px; font-size: 13px; color: var(--ink-2); line-height: 1.55; }
+.need-box p { margin: 0 0 8px; }
+.need-box p:last-child { margin-bottom: 0; }
+.need-box .need-label { font-weight: 600; color: var(--ink); }
+.need-box a { color: var(--green, #1a5c3a); font-weight: 600; }
+.step-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--green, #1a5c3a); color: #fff; font-size: 11px; font-weight: 700; margin-right: 0; letter-spacing: 0; vertical-align: 1px; }
+.format-note { text-align: center; font-size: 12px; color: var(--ink-3); margin: 8px 0 22px; }
+.source-box { margin-top: 14px; background: #fff; border: 1px solid var(--cream-2); border-radius: var(--radius); padding: 12px 14px; display: none; }
+.source-box.visible { display: block; }
+.source-box select { font: inherit; font-size: 13px; padding: 7px 10px; border: 1.5px solid var(--cream-2); border-radius: 8px; background: #fff; margin-top: 4px; }
+@media (max-width: 640px) { .type-grid { grid-template-columns: minmax(0, 1fr); } }
+
 /* ── PAYMENT MODE (2026-11-30) ── */
 .review-link { color: var(--emerald, #1a7a4c); font-weight: 600; text-decoration: underline; }
 .sheet-note { font-size: 12px; color: var(--ink-3); margin-top: 8px; }
@@ -871,8 +896,42 @@ body { padding-left: 64px; }
 <main>
   <div class="upload-card">
 
-    <h1 class="upload-headline">Upload your<br><em>book of business.</em></h1>
-    <p class="upload-subhead">We'll calculate NPV, identify renewal opportunities, and build your outreach schedule — in seconds.</p>
+    <h1 class="upload-headline" id="upload-headline">Upload your<br><em>book of business.</em></h1>
+    <p class="upload-subhead" id="upload-subhead">We'll value your book, sort your clients by who to contact first, and build your outreach schedule.</p>
+
+    <!-- What are you uploading? (2026-12-04) -->
+    <div class="section-label visible-label">What are you uploading?</div>
+    <div class="type-grid" role="radiogroup" aria-label="What are you uploading?">
+      <button type="button" class="type-card selected" data-type="book" role="radio" aria-checked="true">
+        <span class="tc-title">My clients</span>
+        <span class="tc-desc">Your book of business: the policies you've written.</span>
+      </button>
+      <button type="button" class="type-card" data-type="leads" role="radio" aria-checked="false">
+        <span class="tc-title">Leads</span>
+        <span class="tc-desc">Prospects you haven't written yet.</span>
+      </button>
+      <button type="button" class="type-card soon" data-type="conditions" role="radio" aria-checked="false">
+        <span class="tc-title">Medical conditions <span class="soon-tag">Coming soon</span></span>
+        <span class="tc-desc">For your clients.</span>
+      </button>
+      <button type="button" class="type-card soon" data-type="drugs" role="radio" aria-checked="false">
+        <span class="tc-title">Prescription drugs <span class="soon-tag">Coming soon</span></span>
+        <span class="tc-desc">For your clients.</span>
+      </button>
+    </div>
+
+    <!-- Coming soon -->
+    <div class="soon-panel" id="soon-panel">
+      <h2 id="soon-title">Coming soon</h2>
+      <p id="soon-text">This upload isn't available yet. We'll let you know when it is.</p>
+    </div>
+
+    <div id="upload-flow">
+
+    <!-- What you need -->
+    <div class="need-box" id="need-box"></div>
+
+    <div class="section-label"><span class="step-num">1</span>Choose your file</div>
 
     <!-- Drop zone -->
     <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Upload your book of business file">
@@ -887,7 +946,7 @@ body { padding-left: 64px; }
       </div>
 
       <div class="drop-title"><span>Choose a file</span> or drag it here</div>
-      <div class="drop-sub">Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.</div>
+      <div class="drop-sub" id="drop-sub">Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.</div>
     </div>
 
     <!-- Format badges -->
@@ -896,6 +955,7 @@ body { padding-left: 64px; }
       <span class="badge badge-csv"><span class="badge-dot"></span>CSV</span>
       <span class="badge badge-pdf"><span class="badge-dot"></span>PDF</span>
     </div>
+    <div class="format-note">Excel or CSV works best. PDFs are read as well as we can, so check the columns carefully.</div>
 
     <!-- File preview -->
     <div class="file-preview" id="file-preview">
@@ -913,7 +973,8 @@ body { padding-left: 64px; }
 
     <!-- Column mapping -->
     <div class="mapping-section" id="mapping-section">
-      <div class="section-label">Map your columns</div>
+      <div class="section-label"><span class="step-num">2</span>Match your columns</div>
+      <div class="carrier-mapping-intro">For each item on the left, pick the column in your file that has it. We've matched the ones we could recognize.<span id="required-legend"> <span class="required">*</span> = required.</span></div>
       <div class="mapping-grid" id="mapping-grid">
         <!-- populated by JS -->
       </div>
@@ -930,11 +991,18 @@ body { padding-left: 64px; }
         </div>
         <div class="mode-hint" id="mode-hint">BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.</div>
       </div>
+
+      <!-- Leads: where they came from -->
+      <div class="source-box" id="source-box">
+        <div class="mode-q" id="source-q">Where did these leads come from?</div>
+        <select id="lead-source-select" aria-labelledby="source-q"></select>
+        <div class="mode-hint" id="source-hint">Used for every lead in this file.</div>
+      </div>
     </div>
 
     <!-- Carrier mapping (Step 3) -->
     <div class="carrier-mapping-section" id="carrier-mapping-section">
-      <div class="section-label">Map your carriers</div>
+      <div class="section-label"><span class="step-num">3</span>Match your carriers</div>
       <div class="carrier-mapping-intro" id="carrier-mapping-intro"></div>
 
       <!-- Single-carrier selector (when no carrier column) -->
@@ -951,7 +1019,7 @@ body { padding-left: 64px; }
       </div>
 
       <div class="carrier-generic-note">
-        <strong>Don't see your carrier?</strong> Select <strong id="generic-carrier-label">the standard schedule</strong> — your commission rates will use our standard schedule until your carrier is added to the platform.
+        <strong>Don't see your carrier?</strong> Choose <strong id="generic-carrier-label">Generic</strong>. Those clients are valued with standard commission rates until your carrier is added.
       </div>
     </div>
 
@@ -967,7 +1035,7 @@ body { padding-left: 64px; }
     <!-- CTA -->
     <div class="cta-row">
       <button class="btn-primary" id="btn-analyze" disabled>
-        Analyze book
+        <span id="btn-analyze-label">Upload clients</span>
         <span class="btn-arrow">→</span>
       </button>
       <button class="btn-secondary" id="btn-reset" style="display:none">Start over</button>
@@ -975,17 +1043,19 @@ body { padding-left: 64px; }
     </div>
 
     <!-- Sample data -->
-    <div class="sample-row">
+    <div class="sample-row" id="sample-row">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       Don't have your book handy? <a href="#" id="load-sample">Load sample data</a> to see a demo.
     </div>
+
+    </div><!-- /upload-flow -->
 
   </div>
 </main>
 
 <!-- FOOTER -->
 <footer>
-  <span class="footer-brand">BOOKVALUEPRO © 2025</span>
+  <span class="footer-brand">BOOKVALUEPRO © <span id="footer-year">2026</span></span>
   <span class="footer-tagline">See the value others miss.</span>
 </footer>
 
@@ -1004,40 +1074,67 @@ body { padding-left: 64px; }
 
 <script>
 // ── CONFIG ──────────────────────────────────────────────────────────────────
-const REQUIRED_FIELDS = [
-  { key: 'DOB',       label: 'DOB',                  required: true },
-  { key: 'Company',   label: 'Carrier / Company',    required: true },
-  { key: 'IssuedState',label:'Issued State',          required: true },
-  { key: 'EffectiveDte',label:'Effective Date',       required: true },
-  { key: 'CommPremium',label:'Commissionable Premium',required: true },
-  { key: 'CurrPremium',label:'Current Premium',       required: true },
+// ── FIELDS BY UPLOAD TYPE (2026-12-04) ──────────────────────────────────
+// Clients (book of business). Carrier isn't required as a column: with no
+// carrier column, step 3 asks which carrier the whole file is for.
+const BOOK_REQUIRED = [
+  { key: 'DOB',          label: 'Date of Birth',          required: true },
+  { key: 'IssuedState',  label: 'Issued State',           required: true },
+  { key: 'EffectiveDte', label: 'Effective Date',         required: true },
+  { key: 'CurrPremium',  label: 'Current Premium',        required: true },
+  { key: 'CommPremium',  label: 'Commissionable Premium', required: true },
 ];
-
-const OPTIONAL_FIELDS = [
-  { key: 'FirstName', label: 'First Name',  required: false },
-  { key: 'LastName',  label: 'Last Name',   required: false },
-  { key: 'Email',     label: 'Email',       required: false },
-  { key: 'Phone',     label: 'Phone',       required: false },
-  { key: 'PlanType',  label: 'Plan Type',   required: false },
+const BOOK_OPTIONAL = [
+  { key: 'Company',        label: 'Carrier',         required: false, blank: '— none: choose one in step 3 —' },
+  { key: 'FirstName',      label: 'First Name',      required: false },
+  { key: 'LastName',       label: 'Last Name',       required: false },
+  { key: 'Email',          label: 'Email',           required: false },
+  { key: 'Phone',          label: 'Phone',           required: false },
+  { key: 'PlanType',       label: 'Plan Type',       required: false },
   { key: 'PremiumMode',    label: 'Payment Mode',    required: false },
   { key: 'EnrollmentType', label: 'Enrollment Type', required: false },
 ];
+// Leads: no single column is required; each lead needs a name, phone or email.
+const LEAD_FIELDS = [
+  { key: 'FirstName',    label: 'First Name',           required: false },
+  { key: 'LastName',     label: 'Last Name',            required: false },
+  { key: 'Phone',        label: 'Phone',                required: false },
+  { key: 'Email',        label: 'Email',                required: false },
+  { key: 'IssuedState',  label: 'State',                required: false },
+  { key: 'DOB',          label: 'Date of Birth',        required: false },
+  { key: 'Age',          label: 'Age',                  required: false },
+  { key: 'PlanType',     label: 'Interested Plan',      required: false },
+  { key: 'CurrPremium',  label: 'Est. Monthly Premium', required: false },
+  { key: 'Source',       label: 'Source',               required: false },
+  { key: 'NextFollowUp', label: 'Next Follow-up',       required: false },
+  { key: 'Notes',        label: 'Notes',                required: false },
+];
+const LEAD_CONTACT_KEYS = ['FirstName', 'LastName', 'Phone', 'Email'];
 
-const ALL_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
+let uploadType = 'book'; // 'book' | 'leads'
+let REQUIRED_FIELDS = BOOK_REQUIRED;
+let OPTIONAL_FIELDS = BOOK_OPTIONAL;
+let ALL_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
+// Every field any upload type uses (for spotting the header row in a file).
+const ANY_FIELDS = [...BOOK_REQUIRED, ...BOOK_OPTIONAL, ...LEAD_FIELDS.filter(f => !BOOK_OPTIONAL.concat(BOOK_REQUIRED).some(b => b.key === f.key))];
 
 // Common header aliases for auto-detection
 const ALIASES = {
   DOB:          ['dob','date of birth','birthdate','birth date','birth_date','dateofbirth'],
   Company:      ['company','carrier','insurer','insurance company','ins company'],
-  IssuedState:  ['issuedstate','issued state','state','st','issued_state'],
+  IssuedState:  ['issuedstate','issued state','state','st','issued_state','resident state','home state'],
   EffectiveDte: ['effectivedte','effective date','eff date','effdate','effective_date','start date','policy date'],
   CommPremium:  ['commissionable premium','commissionablepremium','comm premium','comm_premium','commissionable','comp premium'],
-  CurrPremium:  ['current premium','currentpremium','curr premium','current_premium','monthly premium','premium'],
-  FirstName:    ['first name','firstname','first_name','fname'],
-  LastName:     ['last name','lastname','last_name','lname'],
+  CurrPremium:  ['current premium','currentpremium','curr premium','current_premium','monthly premium','premium','estimated premium','est premium','est monthly premium','est. monthly premium','estimated monthly premium','quoted premium'],
+  FirstName:    ['first name','firstname','first_name','fname','first','given name','insured first name','client first name'],
+  LastName:     ['last name','lastname','last_name','lname','last','surname','family name','insured last name','client last name'],
   Email:        ['email','email address','e-mail'],
   Phone:        ['phone','phone number','phonenumber','phone_number','telephone'],
-  PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter'],
+  PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter','interested plan','plan interest','plan interested'],
+  Age:          ['age','current age','attained age'],
+  Source:       ['source','lead source','leadsource','where from','referral source','origin'],
+  NextFollowUp: ['next follow up','next follow-up','nextfollowup','follow up','follow-up','follow up date','followup','next contact','callback date'],
+  Notes:        ['notes','note','comments','comment','remarks'],
   PremiumMode:  ['payment mode','paymentmode','pay mode','paymode','mode','billing mode','billingmode','premium mode','prem mode','frequency','billing frequency','payment frequency','pay frequency','modal','mode of payment','bill mode'],
   EnrollmentType: ['enrollment type','enrollmenttype','enrollment','enroll type','underwriting type','uw type','issue type','application type','app type','enrollment method','underwriting class'],
 };
@@ -1165,7 +1262,7 @@ function headerScore(cells) {
   const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const vals = cells.map(norm).filter(Boolean);
   let n = 0;
-  for (const f of ALL_FIELDS) {
+  for (const f of ANY_FIELDS) {
     const al = [f.key, ...(ALIASES[f.key] || [])].map(a => a.toLowerCase().replace(/[^a-z0-9]/g, ''));
     if (vals.some(v => al.includes(v))) n++;
   }
@@ -1459,7 +1556,7 @@ function buildMappingUI() {
 
     const blank = document.createElement('option');
     blank.value = '';
-    blank.textContent = field.required ? '— select column —' : '— optional —';
+    blank.textContent = field.blank || (field.required ? '— select column —' : '— optional —');
     sel.appendChild(blank);
 
     for (const h of state.headers) {
@@ -1519,16 +1616,17 @@ function updateModeBox() {
 }
 
 async function validateAndUpdate() {
+  if (uploadType === 'leads') return validateLeads();
   updateModeBox();
   const missing = REQUIRED_FIELDS.filter(f => !state.mappings[f.key]);
 
   if (missing.length > 0) {
     showValidation('warning',
-      `${missing.length} required field${missing.length > 1 ? 's' : ''} not mapped`,
-      missing.map(f => `"${f.label}" is required`)
+      `${missing.length} required column${missing.length > 1 ? 's' : ''} still to match`,
+      missing.map(f => `Pick the column that has "${f.label}"`)
     );
     btnAnalyze.disabled = true;
-    ctaHint.textContent = 'Map all required fields to continue';
+    ctaHint.textContent = 'Match the required columns to continue';
     state.ready = false;
     document.getElementById('carrier-mapping-section').classList.remove('visible');
     return;
@@ -1541,10 +1639,10 @@ async function validateAndUpdate() {
   const carrierDone = isCarrierMappingComplete();
   if (!carrierDone) {
     const optMapped = OPTIONAL_FIELDS.filter(f => state.mappings[f.key]).length;
-    showValidation('warning', 'Map your carriers to continue',
-      ['Match each carrier in your file to a parent company below']);
+    showValidation('warning', 'Match your carriers to continue',
+      ['In step 3, pick the carrier for each name in your file']);
     btnAnalyze.disabled = true;
-    ctaHint.textContent = 'Map all carriers to continue';
+    ctaHint.textContent = 'Match your carriers to continue';
     state.ready = false;
     return;
   }
@@ -1553,14 +1651,14 @@ async function validateAndUpdate() {
   const optMapped = OPTIONAL_FIELDS.filter(f => state.mappings[f.key]).length;
   if (optMapped > 0) {
     showValidation('success',
-      `Ready — ${state.rowCount.toLocaleString()} policies detected`,
-      [`${REQUIRED_FIELDS.length} required fields mapped, ${optMapped} optional field${optMapped > 1 ? 's' : ''} included`]
+      `Ready: ${state.rowCount.toLocaleString()} client${state.rowCount === 1 ? '' : 's'} found`,
+      [`All ${REQUIRED_FIELDS.length} required columns matched, plus ${optMapped} optional`]
     );
   } else {
     hideValidation();
   }
   btnAnalyze.disabled = false;
-  ctaHint.textContent = `${state.rowCount.toLocaleString()} polic${state.rowCount === 1 ? 'y' : 'ies'} ready to analyze`;
+  ctaHint.textContent = `${state.rowCount.toLocaleString()} client${state.rowCount === 1 ? '' : 's'} ready to upload`;
   state.ready = true;
 }
 
@@ -1580,7 +1678,7 @@ async function buildCarrierMappingUI() {
 
   if (!hasCarrierCol) {
     // No carrier column — single selector mode
-    intro.innerHTML = `Your file doesn't have a carrier column. <strong>Which carrier are all these policies with?</strong>`;
+    intro.innerHTML = `Your file doesn't have a carrier column. <strong>Which carrier are all these clients with?</strong>`;
     singleWrap.classList.add('visible');
     grid.innerHTML = '';
 
@@ -1603,7 +1701,7 @@ async function buildCarrierMappingUI() {
       (state.rows || []).map(r => (r[companyCol] || '').trim()).filter(Boolean)
     )].sort();
 
-    intro.innerHTML = `We found <strong>${uniqueCarriers.length} carrier${uniqueCarriers.length !== 1 ? 's' : ''}</strong> in your file. Match each one to a parent company so we can apply the right commission rates.`;
+    intro.innerHTML = `We found <strong>${uniqueCarriers.length} carrier name${uniqueCarriers.length !== 1 ? 's' : ''}</strong> in your file. Pick the matching carrier for each one so the right commission rates are used.`;
 
     // Only rebuild if carriers have changed
     const existingKeys = [...grid.querySelectorAll('.carrier-map-row')].map(r => r.dataset.carrier);
@@ -1733,7 +1831,7 @@ function resetUpload() {
   hideValidation();
   btnAnalyze.disabled = true;
   btnReset.style.display = 'none';
-  ctaHint.textContent = 'Upload a file to get started';
+  ctaHint.textContent = uploadType === 'leads' ? 'Choose a file of leads to get started' : 'Choose a file to get started';
 }
 
 // ── ANALYZE ──────────────────────────────────────────────────────────
@@ -1794,6 +1892,7 @@ async function confirmUpload() {
 
 btnAnalyze.addEventListener('click', async () => {
   if (!state.ready || !bvpSession) return;
+  if (uploadType === 'leads') return doLeadUpload();
 
   // Check if agent already has a book — if so, show modal
   const existingBook = await bvpGetActiveBook(bvpSession.user.id);
@@ -1811,7 +1910,7 @@ btnAnalyze.addEventListener('click', async () => {
 
 async function _doUpload(mode, versionName) {
   if (!state.ready || !bvpSession) return;
-  showParsing(true, 'Calculating NPV and uploading to your account…');
+  showParsing(true, 'Valuing your book and saving your clients…');
 
   try {
     const VALUATION = new Date(); // today's date — always current
@@ -2029,10 +2128,10 @@ async function _doUpload(mode, versionName) {
     if (needFix || needCheck) {
       // Something to review: let the agent go straight to those clients.
       successNotes.push({ html: '<a href="bookvaluepro-clients.html?attention=1" class="review-link">Review these clients →</a> &nbsp; <a href="bookvaluepro-dashboard.html" class="review-link">Go to your dashboard</a>' });
-      showValidation('success', `${policies.length} policies uploaded`, successNotes);
+      showValidation('success', `${policies.length} client${policies.length === 1 ? '' : 's'} uploaded`, successNotes);
     } else {
       successNotes.push('Redirecting to your dashboard…');
-      showValidation('success', `${policies.length} policies uploaded successfully`, successNotes);
+      showValidation('success', `${policies.length} client${policies.length === 1 ? '' : 's'} uploaded`, successNotes);
       setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, 1500);
     }
 
@@ -2041,6 +2140,266 @@ async function _doUpload(mode, versionName) {
     showParsing(false);
     showValidation('error', 'Unexpected error', [err.message]);
   }
+}
+
+// ── UPLOAD TYPES (2026-12-04) ────────────────────────────────────────
+// "What are you uploading?": clients (book of business), leads, and two
+// coming-soon types. ?type=leads opens the page with Leads picked.
+const SOON_TYPES = {
+  conditions: { title: 'Medical conditions: coming soon', text: "Uploading your clients' medical conditions isn't available yet. We'll let you know when it is." },
+  drugs:      { title: 'Prescription drugs: coming soon', text: "Uploading your clients' prescription drugs isn't available yet. We'll let you know when it is." },
+};
+const TYPE_TEXT = {
+  book: {
+    headline: 'Upload your<br><em>book of business.</em>',
+    sub: "We'll value your book, sort your clients by who to contact first, and build your outreach schedule.",
+    need: `<p>Export your clients from your carrier portal or CRM as an Excel or CSV file, one row per client. Column names don't have to match ours: you'll match them in step 2.</p>
+      <p><span class="need-label">Required:</span> date of birth, issued state, effective date, current premium, commissionable premium, and carrier (or choose one carrier for the whole file).</p>
+      <p><span class="need-label">Helpful:</span> first and last name, email, phone, plan type, payment mode and enrollment type.</p>
+      <p><a href="#" onclick="downloadTemplate('book'); return false;">Download a blank template (CSV)</a></p>`,
+    drop: "Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.",
+    button: 'Upload clients',
+    idle: 'Choose a file to get started',
+  },
+  leads: {
+    headline: 'Upload your<br><em>leads.</em>',
+    sub: "Bring in prospects from a lead list or another CRM. They're added to your Leads page so you can track and follow up.",
+    need: `<p>An Excel or CSV file, one row per lead. Column names don't have to match ours: you'll match them in step 2.</p>
+      <p><span class="need-label">Each lead needs:</span> a name, phone or email.</p>
+      <p><span class="need-label">Helpful:</span> state, date of birth or age, plan they're interested in, estimated monthly premium, source, next follow-up date and notes.</p>
+      <p>Leads are added to the ones you already have. A lead with the same email or phone as one you already have is skipped.</p>
+      <p><a href="#" onclick="downloadTemplate('leads'); return false;">Download a blank template (CSV)</a></p>`,
+    drop: "Your file is read in your browser, then your leads are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.",
+    button: 'Upload leads',
+    idle: 'Choose a file of leads to get started',
+  },
+};
+
+function setUploadType(type, { fromUrl = false } = {}) {
+  document.querySelectorAll('.type-card').forEach(c => {
+    const on = c.dataset.type === type;
+    c.classList.toggle('selected', on);
+    c.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+  const soon = SOON_TYPES[type];
+  document.getElementById('soon-panel').classList.toggle('visible', !!soon);
+  document.getElementById('upload-flow').style.display = soon ? 'none' : '';
+  if (!fromUrl) {
+    const url = new URL(location.href);
+    if (type === 'book') url.searchParams.delete('type'); else url.searchParams.set('type', type);
+    history.replaceState(null, '', url.pathname + url.search);
+  }
+  if (soon) {
+    document.getElementById('soon-title').textContent = soon.title;
+    document.getElementById('soon-text').textContent = soon.text;
+    return;
+  }
+
+  const changed = uploadType !== type;
+  uploadType = type;
+  const t = TYPE_TEXT[type];
+  document.getElementById('upload-headline').innerHTML = t.headline;
+  document.getElementById('upload-subhead').textContent = t.sub;
+  document.getElementById('need-box').innerHTML = t.need;
+  document.getElementById('drop-sub').textContent = t.drop;
+  document.getElementById('btn-analyze-label').textContent = t.button;
+  document.getElementById('sample-row').style.display = type === 'book' ? '' : 'none';
+  document.getElementById('mode-box').style.display = type === 'book' ? '' : 'none';
+  document.getElementById('source-box').classList.toggle('visible', type === 'leads');
+  document.getElementById('required-legend').style.display = type === 'book' ? '' : 'none';
+  if (type === 'leads') document.getElementById('carrier-mapping-section').classList.remove('visible');
+
+  if (type === 'leads') { REQUIRED_FIELDS = []; OPTIONAL_FIELDS = LEAD_FIELDS; }
+  else { REQUIRED_FIELDS = BOOK_REQUIRED; OPTIONAL_FIELDS = BOOK_OPTIONAL; }
+  ALL_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
+
+  // A file is already loaded: match its columns again for the new type.
+  if (changed && state.headers && state.headers.length) {
+    hideValidation();
+    onHeadersDetected(state.headers, state.rowCount);
+  } else if (!state.headers || !state.headers.length) {
+    ctaHint.textContent = t.idle;
+  }
+}
+
+document.querySelectorAll('.type-card').forEach(c => c.addEventListener('click', () => setUploadType(c.dataset.type)));
+
+// Lead sources (same list as the Leads page).
+(function fillLeadSources() {
+  const sel = document.getElementById('lead-source-select');
+  BVP_LEAD_SOURCES.forEach(src => {
+    const o = document.createElement('option');
+    o.value = src; o.textContent = src;
+    sel.appendChild(o);
+  });
+  sel.value = 'Other';
+})();
+
+// Blank CSV templates with our column names (they match automatically).
+function downloadTemplate(type) {
+  const cols = type === 'leads'
+    ? ['First Name', 'Last Name', 'Phone', 'Email', 'State', 'Date of Birth', 'Age', 'Interested Plan', 'Est. Monthly Premium', 'Source', 'Next Follow-up', 'Notes']
+    : ['First Name', 'Last Name', 'Date of Birth', 'Carrier', 'Issued State', 'Effective Date', 'Current Premium', 'Commissionable Premium', 'Plan Type', 'Payment Mode', 'Enrollment Type', 'Email', 'Phone'];
+  const blob = new Blob([cols.join(',') + '\r\n'], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = type === 'leads' ? 'BookValuePro-leads-template.csv' : 'BookValuePro-clients-template.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ── LEADS: CHECK + UPLOAD ────────────────────────────────────────────
+function validateLeads() {
+  document.getElementById('carrier-mapping-section').classList.remove('visible');
+  const hasContact = LEAD_CONTACT_KEYS.some(k => state.mappings[k]);
+  const src = state.mappings['Source'];
+  document.getElementById('source-q').textContent = src ? 'When a row has no source, these leads came from:' : 'Where did these leads come from?';
+  document.getElementById('source-hint').textContent = src
+    ? `Each row's own source (from "${src}") is used when it has one.`
+    : 'Used for every lead in this file.';
+  if (!hasContact) {
+    showValidation('warning', 'Match a name, phone or email column',
+      ['Each lead needs at least a name, phone or email, so pick at least one of those columns.']);
+    btnAnalyze.disabled = true;
+    ctaHint.textContent = 'Match a name, phone or email column to continue';
+    state.ready = false;
+    return;
+  }
+  const n = (state.rows || []).length;
+  showValidation('success', `Ready: ${n.toLocaleString()} lead${n === 1 ? '' : 's'} found`,
+    [`${ALL_FIELDS.filter(f => state.mappings[f.key]).length} columns matched`]);
+  btnAnalyze.disabled = false;
+  ctaHint.textContent = `${n.toLocaleString()} lead${n === 1 ? '' : 's'} ready to upload`;
+  state.ready = true;
+}
+
+// Same person? Compared by email (any case) and by phone (last 10 digits).
+const _leadEmailKey = v => { const s = String(v || '').trim().toLowerCase(); return /\S+@\S+/.test(s) ? s : null; };
+const _leadPhoneKey = v => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 7 ? d.slice(-10) : null; };
+
+// "referral from Jim" → Referral, "Facebook form" → Web Form, etc. null when unclear.
+function leadSourceOf(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+  const exact = BVP_LEAD_SOURCES.find(x => x.toLowerCase() === s);
+  if (exact) return exact;
+  if (/referr/.test(s)) return 'Referral';
+  if (/cold|call list|dial/.test(s)) return 'Cold Call';
+  if (/web|form|online|facebook|google|internet|site/.test(s)) return 'Web Form';
+  if (/event|seminar|fair|booth|workshop/.test(s)) return 'Event';
+  if (/purchas|vendor|bought|list|aged/.test(s)) return 'Purchased List';
+  return null;
+}
+
+async function doLeadUpload() {
+  const uid = bvpSession.user.id, email = bvpSession.user.email;
+  const mapped = (row, key) => { const col = state.mappings[key]; return col ? row[col] : null; };
+  const text = (row, key) => { const v = mapped(row, key); return v == null ? '' : String(v).trim(); };
+  const fileSource = document.getElementById('lead-source-select').value || 'Other';
+
+  btnAnalyze.disabled = true;
+  showParsing(true, 'Checking for leads you already have…');
+  try {
+    let existing = [];
+    try {
+      existing = await _bvpFetchAllRows(opts => bvp.from('leads').select('id, email, phone', opts).eq('agent_id', uid));
+    } catch (e) { console.warn('doLeadUpload: could not read existing leads', e); }
+    const oldEmail = new Set(existing.map(l => _leadEmailKey(l.email)).filter(Boolean));
+    const oldPhone = new Set(existing.map(l => _leadPhoneKey(l.phone)).filter(Boolean));
+    const fileEmail = new Set(), filePhone = new Set();
+
+    let noContact = 0, dupes = 0, fileDupes = 0;
+    const rows = [];
+    (state.rows || []).forEach(row => {
+      const first = text(row, 'FirstName'), last = text(row, 'LastName');
+      const phone = text(row, 'Phone'), mail = text(row, 'Email');
+      if (!first && !last && !phone && !mail) { noContact++; return; }
+      const ek = _leadEmailKey(mail), pk = _leadPhoneKey(phone);
+      if ((ek && oldEmail.has(ek)) || (pk && oldPhone.has(pk))) { dupes++; return; }
+      if ((ek && fileEmail.has(ek)) || (pk && filePhone.has(pk))) { fileDupes++; return; } // listed twice in this file
+      if (ek) fileEmail.add(ek);
+      if (pk) filePhone.add(pk);
+
+      const notes = [];
+      const rawSrc = text(row, 'Source');
+      let source = rawSrc ? leadSourceOf(rawSrc) : null;
+      if (rawSrc && !source) notes.push(`Source: ${rawSrc}`);
+      source = source || fileSource;
+
+      const rawState = text(row, 'IssuedState');
+      const st = bvpNormalizeState(rawState);
+      if (rawState && !st) notes.push(`State: ${rawState}`);
+
+      let age = parseInt(text(row, 'Age'), 10);
+      if (!(age > 0 && age < 120)) {
+        const dob = bvpReadDate(mapped(row, 'DOB'), 'dob');
+        age = dob ? bvpAttainedAge(dob) : null;
+        if (!dob && text(row, 'DOB')) notes.push(`Date of birth: ${text(row, 'DOB')}`);
+      }
+      const prem = bvpReadMoney(mapped(row, 'CurrPremium'));
+      const note = text(row, 'Notes');
+      if (note) notes.unshift(note);
+
+      rows.push({
+        agent_id: uid,
+        agent_email: email || null,
+        stage: 'new',
+        first_name: first || null,
+        last_name: last || null,
+        phone: phone || null,
+        email: mail || null,
+        state: st || null,
+        age: age || null,
+        source,
+        interested_plan: text(row, 'PlanType') || null,
+        estimated_premium: prem > 0 ? prem : null,
+        next_follow_up: bvpReadDate(mapped(row, 'NextFollowUp'), 'date'),
+        notes: notes.join('\n') || null,
+      });
+    });
+
+    showParsing(true, 'Saving your leads…');
+    let added = 0;
+    const CHUNK = 200;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const { data, error } = await bvp.from('leads').insert(rows.slice(i, i + CHUNK)).select('id');
+      if (error) {
+        showParsing(false);
+        showValidation('error', 'Upload stopped',
+          [`${added} lead${added === 1 ? ' was' : 's were'} saved before a problem: ${error.message}`, 'Upload the file again: leads already saved will be skipped as duplicates.']);
+        btnAnalyze.disabled = false;
+        return;
+      }
+      added += (data || []).length;
+      // History line on each lead, like adding one by hand (best effort).
+      const acts = (data || []).map(r => ({ lead_id: r.id, agent_email: email || null, activity_type: 'stage_change', from_stage: null, to_stage: 'new', note: 'Imported from a file' }));
+      if (acts.length) {
+        const { error: aErr } = await bvp.from('lead_activity').insert(acts);
+        if (aErr) console.warn('doLeadUpload: activity log', aErr);
+      }
+    }
+    showParsing(false);
+
+    const notes = [];
+    if (dupes) notes.push(`${dupes} skipped: same email or phone as a lead you already have.`);
+    if (fileDupes) notes.push(`${fileDupes} skipped: listed twice in this file (same email or phone).`);
+    if (noContact) notes.push(`${noContact} skipped: no name, phone or email.`);
+    notes.push({ html: '<a href="bookvaluepro-leads.html" class="review-link">Go to your leads →</a>' });
+    showValidation(added ? 'success' : 'warning', added ? `${added} lead${added === 1 ? '' : 's'} added` : 'No new leads to add', notes);
+    ctaHint.textContent = '';
+  } catch (err) {
+    console.error(err);
+    showParsing(false);
+    showValidation('error', 'Unexpected error', [err.message]);
+    btnAnalyze.disabled = false;
+  }
+}
+
+// Footer year, and the type from the address (e.g. ?type=leads from the Leads page).
+document.getElementById('footer-year').textContent = new Date().getFullYear();
+{
+  const t = new URLSearchParams(location.search).get('type');
+  setUploadType(['leads', 'conditions', 'drugs'].includes(t) ? t : 'book', { fromUrl: true });
 }
 
 // ── SAMPLE DATA ──────────────────────────────────────────────────────
@@ -2076,31 +2435,31 @@ function formatBytes(bytes) {
 <!-- UPLOAD MODE MODAL -->
 <div class="modal-overlay" id="upload-modal">
   <div class="modal-card">
-    <div class="modal-title">How would you like to upload?</div>
-    <div class="modal-sub">You already have an active book. Choose how to handle the new data.</div>
+    <div class="modal-title">You already have clients uploaded</div>
+    <div class="modal-sub">What should we do with this file?</div>
     <div class="mode-options">
       <label class="mode-option selected" id="opt-version">
         <input type="radio" name="upload-mode" value="version" checked>
         <div>
-          <div class="mode-option-label">New version</div>
-          <div class="mode-option-desc">Save as a separate book you can name and switch between. Your current book is preserved.</div>
+          <div class="mode-option-label">Replace my book with this file</div>
+          <div class="mode-option-desc">Use this for a full, updated export. Your Dashboard and Clients pages will show this file from now on, and your manual cohort changes carry over. Your previous upload is kept on file.</div>
         </div>
       </label>
       <label class="mode-option" id="opt-append">
         <input type="radio" name="upload-mode" value="append">
         <div>
-          <div class="mode-option-label">Add to current book</div>
-          <div class="mode-option-desc">Append these policies to your existing active book.</div>
+          <div class="mode-option-label">Add these clients to my book</div>
+          <div class="mode-option-desc">Use this only for new clients. Anyone already in your book will show up twice.</div>
         </div>
       </label>
     </div>
     <div class="modal-field" id="version-name-field">
-      <label for="version-name-input">Version name</label>
+      <label for="version-name-input">Name for this upload</label>
       <input type="text" id="version-name-input" placeholder="e.g. Q2 2026 Upload">
     </div>
     <div class="modal-btns">
       <button class="modal-btn secondary" onclick="closeUploadModal()">Cancel</button>
-      <button class="modal-btn primary" onclick="confirmUpload()">Upload</button>
+      <button class="modal-btn primary" onclick="confirmUpload()">Upload clients</button>
     </div>
   </div>
 </div>

@@ -231,6 +231,9 @@ td { padding: 12px 16px; vertical-align: middle; }
 body { padding-left: 64px; }
 @media (max-width: 640px) { .bvp-sidenav.expanded { width: 200px; } }
 @media (max-width: 900px) { .stage-summary { grid-template-columns: repeat(3,1fr); } .field-grid { grid-template-columns: 1fr; } }
+/* Import leads (2026-12-04) */
+.btn-import { display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 10px; border: 1.5px solid var(--border, #dde8e2); background: white; color: var(--forest, #1a5c3a); font-size: 13.5px; font-weight: 600; text-decoration: none; font-family: inherit; }
+.btn-import:hover { border-color: var(--emerald, #3da272); }
 </style>
 </head>
 <body>
@@ -272,6 +275,10 @@ body { padding-left: 64px; }
     </div>
     <div class="header-right-group">
       <div class="lead-count" id="lead-count">— leads</div>
+      <a class="btn-import" href="bookvaluepro-upload.html?type=leads" title="Upload a file of leads">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M12 4l-5 5M12 4l5 5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
+        Import leads
+      </a>
       <button class="btn-primary" onclick="openNewLeadModal()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
         New lead
@@ -528,7 +535,7 @@ function renderTable() {
   if (filtered.length === 0) {
     tbody.innerHTML = '';
     document.getElementById('empty-msg').textContent = allLeads.length === 0
-      ? 'No leads yet — click "New lead" to add your first prospect.'
+      ? 'No leads yet. Click "New lead" to add one, or "Import leads" to upload a file.'
       : 'No leads match your filters';
     empty.style.display = 'block';
     return;
