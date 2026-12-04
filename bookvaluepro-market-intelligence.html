@@ -1274,7 +1274,7 @@ document.getElementById('cat-new-name').addEventListener('keydown', e => { if (e
   if (nameEl) nameEl.textContent = email;
   bvpGetActiveBook(miSession.user.id).then(b => {
     const el = document.getElementById('book-name');
-    if (el) el.textContent = b ? (b.file_name + ' — ' + b.policy_count + ' policies') : 'No book uploaded';
+    if (el) el.textContent = b ? ((b.policy_count || 0).toLocaleString() + ' clients') : 'No book uploaded';
   }).catch(() => {});
   try { const t = localStorage.getItem('bvp_mi_tab'); if (t) miTab = t; } catch (e) {}
   if (await loadAll()) render();

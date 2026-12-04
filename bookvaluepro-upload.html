@@ -931,7 +931,7 @@ body { padding-left: 64px; }
     <!-- What you need -->
     <div class="need-box" id="need-box"></div>
 
-    <div class="section-label"><span class="step-num">1</span>Choose your file</div>
+    <div class="section-label">Choose your file</div>
 
     <!-- Drop zone -->
     <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Upload your book of business file">
@@ -973,7 +973,7 @@ body { padding-left: 64px; }
 
     <!-- Column mapping -->
     <div class="mapping-section" id="mapping-section">
-      <div class="section-label"><span class="step-num">2</span>Match your columns</div>
+      <div class="section-label">Match your columns</div>
       <div class="carrier-mapping-intro">For each item on the left, pick the column in your file that has it. We've matched the ones we could recognize.<span id="required-legend"> <span class="required">*</span> = required.</span></div>
       <div class="mapping-grid" id="mapping-grid">
         <!-- populated by JS -->
@@ -1002,7 +1002,7 @@ body { padding-left: 64px; }
 
     <!-- Carrier mapping (Step 3) -->
     <div class="carrier-mapping-section" id="carrier-mapping-section">
-      <div class="section-label"><span class="step-num">3</span>Match your carriers</div>
+      <div class="section-label">Match your carriers</div>
       <div class="carrier-mapping-intro" id="carrier-mapping-intro"></div>
 
       <!-- Single-carrier selector (when no carrier column) -->
@@ -1085,7 +1085,7 @@ const BOOK_REQUIRED = [
   { key: 'CommPremium',  label: 'Commissionable Premium', required: true },
 ];
 const BOOK_OPTIONAL = [
-  { key: 'Company',        label: 'Carrier',         required: false, blank: '— none: choose one in step 3 —' },
+  { key: 'Company',        label: 'Carrier',         required: false, blank: '— none: choose one below —' },
   { key: 'FirstName',      label: 'First Name',      required: false },
   { key: 'LastName',       label: 'Last Name',       required: false },
   { key: 'Email',          label: 'Email',           required: false },
@@ -1112,6 +1112,7 @@ const LEAD_FIELDS = [
 const LEAD_CONTACT_KEYS = ['FirstName', 'LastName', 'Phone', 'Email'];
 
 let uploadType = 'book'; // 'book' | 'leads'
+let hasBook = false;     // the agent already has clients (no sample data then)
 let REQUIRED_FIELDS = BOOK_REQUIRED;
 let OPTIONAL_FIELDS = BOOK_OPTIONAL;
 let ALL_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
@@ -1640,7 +1641,7 @@ async function validateAndUpdate() {
   if (!carrierDone) {
     const optMapped = OPTIONAL_FIELDS.filter(f => state.mappings[f.key]).length;
     showValidation('warning', 'Match your carriers to continue',
-      ['In step 3, pick the carrier for each name in your file']);
+      ['Below, pick the carrier for each name in your file']);
     btnAnalyze.disabled = true;
     ctaHint.textContent = 'Match your carriers to continue';
     state.ready = false;
@@ -1850,9 +1851,12 @@ bvpRequireAuth().then(async session => {
     // If agent already has a book, activate the step links and show the book chip
     const existingBook = await bvpGetActiveBook(session.user.id);
     if (existingBook) {
+      // Sample data would be merged into the real book, so it's only offered before the first upload.
+      hasBook = true;
+      document.getElementById('sample-row').style.display = 'none';
       const chip = document.getElementById('book-name');
       if (chip) {
-        chip.textContent = existingBook.file_name || 'Active book';
+        chip.textContent = `${(existingBook.policy_count || 0).toLocaleString()} clients`;
         chip.classList.add('visible');
       }
       // Mark downstream steps as done/navigable
@@ -1865,50 +1869,15 @@ bvpRequireAuth().then(async session => {
 });
 
 // ── ANALYZE & UPLOAD ─────────────────────────────────────────
-// ── UPLOAD MODE MODAL ────────────────────────────────────────
-let _pendingUpload = false;
-
-document.querySelectorAll('input[name="upload-mode"]').forEach(radio => {
-  radio.addEventListener('change', function() {
-    document.getElementById('version-name-field').style.display =
-      this.value === 'version' ? '' : 'none';
-    document.querySelectorAll('.mode-option').forEach(el => el.classList.remove('selected'));
-    this.closest('.mode-option').classList.add('selected');
-  });
-});
-
-function closeUploadModal() {
-  document.getElementById('upload-modal').classList.remove('visible');
-  _pendingUpload = false;
-}
-
-async function confirmUpload() {
-  closeUploadModal();
-  const mode = document.querySelector('input[name="upload-mode"]:checked').value;
-  const versionName = document.getElementById('version-name-input').value.trim()
-    || state.fileName || 'New Upload';
-  await _doUpload(mode, versionName);
-}
-
 btnAnalyze.addEventListener('click', async () => {
   if (!state.ready || !bvpSession) return;
   if (uploadType === 'leads') return doLeadUpload();
 
-  // Check if agent already has a book — if so, show modal
-  const existingBook = await bvpGetActiveBook(bvpSession.user.id);
-  if (existingBook) {
-    // Pre-fill version name with today's date
-    const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    document.getElementById('version-name-input').value = today + ' Upload';
-    document.getElementById('upload-modal').classList.add('visible');
-    return;
-  }
-
-  // No existing book — go straight to upload as new version
-  await _doUpload('version', state.fileName || 'Initial Upload');
+  // Every client upload merges into the agent's book (2026-12-04).
+  await _doUpload();
 });
 
-async function _doUpload(mode, versionName) {
+async function _doUpload() {
   if (!state.ready || !bvpSession) return;
   showParsing(true, 'Valuing your book and saving your clients…');
 
@@ -2090,49 +2059,42 @@ async function _doUpload(mode, versionName) {
       };
     });
 
-    // What the Clients page will flag, worked out now for the upload summary.
-    const flagged = policies.map(p => bvpPreparePolicy({ ...p }));
-    bvpMarkDuplicates(flagged);
-    const needFix   = flagged.filter(p => p._excluded).length;
-    const needCheck = flagged.filter(p => !p._excluded && p._issues.check.length).length;
+    // Merge into the agent's book (2026-12-04): matched clients are updated,
+    // new ones added, and same-carrier clients not in this file are flagged.
+    const mappedKeys = Object.keys(state.mappings).filter(k => state.mappings[k]);
+    const result = await bvpMergeBook(bvpSession.user.id, bvpSession.user.email || null,
+      state.fileName || 'Upload', policies, mappedKeys, fileCarriers, m => showParsing(true, m));
 
-    showParsing(true, 'Saving to your account…');
-    const book = await bvpUploadBook(
-      bvpSession.user.id,
-      state.fileName || 'book.csv',
-      policies,
-      mode,
-      versionName,
-      bvpSession.user.email || null
-    );
-
+    // What the Clients page flags across the whole book now.
+    showParsing(true, 'Checking your book…');
+    const nowBook = await bvpGetPolicies(result.bookId);
     showParsing(false);
+    const needFix   = nowBook.filter(p => p._issues.fix.length).length;
+    const needCheck = nowBook.filter(p => !p._issues.fix.length && p._issues.check.length).length;
 
-    if (!book) {
-      showValidation('error', 'Upload failed', ['There was a problem saving your book. Please try again.']);
-      return;
+    const notes = [];
+    const n = (x, one, many) => `${x.toLocaleString()} ${x === 1 ? one : many}`;
+    notes.push(`${n(result.added, 'new client', 'new clients')} added.`);
+    if (result.updated) notes.push(`${n(result.updated, 'client', 'clients')} updated with changes from this file.`);
+    if (result.unchanged) notes.push(`${n(result.unchanged, 'client was', 'clients were')} already up to date.`);
+    if (result.reactivated) notes.push(`${n(result.reactivated, 'client', 'clients')} you'd marked lapsed ${result.reactivated === 1 ? 'is' : 'are'} in this file, so ${result.reactivated === 1 ? "it's" : "they're"} active again.`);
+    if (result.failed) notes.push(`⚠ ${n(result.failed, 'client', 'clients')} couldn't be saved. Upload the file again: clients already saved won't be added twice.`);
+    if (result.missing) {
+      const names = Object.keys(result.missingByCarrier).map(c => bvpCarrierDisplay(c)).join(', ');
+      notes.push({ html: `${bvpEsc(n(result.missing, `${names} client you have wasn't`, `${names} clients you have weren't`))} in this file. <a href="bookvaluepro-clients.html?view=missing" class="review-link">Review them</a>` });
     }
-
-    // Reapply any manual priority overrides from previous books
-    showParsing(true, 'Restoring manual priority assignments…');
-    const reapplied = await bvpReapplyPriorityOverrides(bvpSession.user.id, book);
-    showParsing(false);
-
-    const successNotes = [];
-    if (needFix) successNotes.push(`⚠ ${needFix} client${needFix > 1 ? 's need' : ' needs'} fixing (for example a missing birth date or premium). ${needFix > 1 ? "They aren't" : "It isn't"} counted in your book value until fixed on the Clients page.`);
-    if (needCheck) successNotes.push(`⚠ ${needCheck} client${needCheck > 1 ? 's have' : ' has'} something to check (for example a premium that doesn't look monthly). ${needCheck > 1 ? 'They are' : 'It is'} counted, and flagged on the Clients page.`);
-    if (reapplied.applied > 0) successNotes.unshift(`✏ ${reapplied.applied} manual priority override${reapplied.applied > 1 ? 's' : ''} restored`);
-    if (reapplied.skipped > 0) successNotes.unshift(`⚠ ${reapplied.skipped} manual priority override${reapplied.skipped > 1 ? 's were' : ' was'} not restored because more than one client had the same name, birth date, carrier, effective date and state. Set ${reapplied.skipped > 1 ? 'them' : 'it'} again on the Clients page.`);
+    if (needFix) notes.push(`⚠ ${n(needFix, 'client needs', 'clients need')} fixing (for example a missing birth date or premium) and ${needFix === 1 ? "isn't" : "aren't"} counted in your book value until fixed.`);
+    if (needCheck) notes.push(`⚠ ${n(needCheck, 'client has', 'clients have')} something to check (for example a premium that doesn't look monthly).`);
 
     btnAnalyze.disabled = true;
-    if (needFix || needCheck) {
-      // Something to review: let the agent go straight to those clients.
-      successNotes.push({ html: '<a href="bookvaluepro-clients.html?attention=1" class="review-link">Review these clients →</a> &nbsp; <a href="bookvaluepro-dashboard.html" class="review-link">Go to your dashboard</a>' });
-      showValidation('success', `${policies.length} client${policies.length === 1 ? '' : 's'} uploaded`, successNotes);
+    const title = `Your book is updated`;
+    if (needFix || needCheck || result.missing || result.failed) {
+      notes.push({ html: (needFix || needCheck ? '<a href="bookvaluepro-clients.html?attention=1" class="review-link">Review clients that need attention →</a> &nbsp; ' : '') + '<a href="bookvaluepro-dashboard.html" class="review-link">Go to your dashboard</a>' });
+      showValidation(result.failed ? 'warning' : 'success', title, notes);
     } else {
-      successNotes.push('Redirecting to your dashboard…');
-      showValidation('success', `${policies.length} client${policies.length === 1 ? '' : 's'} uploaded`, successNotes);
-      setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, 1500);
+      notes.push('Taking you to your dashboard…');
+      showValidation('success', title, notes);
+      setTimeout(() => { window.location.href = 'bookvaluepro-dashboard.html'; }, 2500);
     }
 
   } catch (err) {
@@ -2153,9 +2115,10 @@ const TYPE_TEXT = {
   book: {
     headline: 'Upload your<br><em>book of business.</em>',
     sub: "We'll value your book, sort your clients by who to contact first, and build your outreach schedule.",
-    need: `<p>Export your clients from your carrier portal or CRM as an Excel or CSV file, one row per client. Column names don't have to match ours: you'll match them in step 2.</p>
+    need: `<p>Export your clients from your carrier portal or CRM as an Excel or CSV file, one row per client. Column names don't have to match ours: you'll match them after you choose your file.</p>
       <p><span class="need-label">Required:</span> date of birth, issued state, effective date, current premium, commissionable premium, and carrier (or choose one carrier for the whole file).</p>
       <p><span class="need-label">Helpful:</span> first and last name, email, phone, plan type, payment mode and enrollment type.</p>
+      <p>Upload one file per carrier or one file with all of them, as often as you like. Clients you already have are updated, new ones are added, and nothing is deleted. Changes you've made on the Clients page are kept.</p>
       <p><a href="#" onclick="downloadTemplate('book'); return false;">Download a blank template (CSV)</a></p>`,
     drop: "Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.",
     button: 'Upload clients',
@@ -2164,7 +2127,7 @@ const TYPE_TEXT = {
   leads: {
     headline: 'Upload your<br><em>leads.</em>',
     sub: "Bring in prospects from a lead list or another CRM. They're added to your Leads page so you can track and follow up.",
-    need: `<p>An Excel or CSV file, one row per lead. Column names don't have to match ours: you'll match them in step 2.</p>
+    need: `<p>An Excel or CSV file, one row per lead. Column names don't have to match ours: you'll match them after you choose your file.</p>
       <p><span class="need-label">Each lead needs:</span> a name, phone or email.</p>
       <p><span class="need-label">Helpful:</span> state, date of birth or age, plan they're interested in, estimated monthly premium, source, next follow-up date and notes.</p>
       <p>Leads are added to the ones you already have. A lead with the same email or phone as one you already have is skipped.</p>
@@ -2203,7 +2166,7 @@ function setUploadType(type, { fromUrl = false } = {}) {
   document.getElementById('need-box').innerHTML = t.need;
   document.getElementById('drop-sub').textContent = t.drop;
   document.getElementById('btn-analyze-label').textContent = t.button;
-  document.getElementById('sample-row').style.display = type === 'book' ? '' : 'none';
+  document.getElementById('sample-row').style.display = type === 'book' && !hasBook ? '' : 'none';
   document.getElementById('mode-box').style.display = type === 'book' ? '' : 'none';
   document.getElementById('source-box').classList.toggle('visible', type === 'leads');
   document.getElementById('required-legend').style.display = type === 'book' ? '' : 'none';
@@ -2432,37 +2395,6 @@ function formatBytes(bytes) {
 }
 </script>
 
-<!-- UPLOAD MODE MODAL -->
-<div class="modal-overlay" id="upload-modal">
-  <div class="modal-card">
-    <div class="modal-title">You already have clients uploaded</div>
-    <div class="modal-sub">What should we do with this file?</div>
-    <div class="mode-options">
-      <label class="mode-option selected" id="opt-version">
-        <input type="radio" name="upload-mode" value="version" checked>
-        <div>
-          <div class="mode-option-label">Replace my book with this file</div>
-          <div class="mode-option-desc">Use this for a full, updated export. Your Dashboard and Clients pages will show this file from now on, and your manual cohort changes carry over. Your previous upload is kept on file.</div>
-        </div>
-      </label>
-      <label class="mode-option" id="opt-append">
-        <input type="radio" name="upload-mode" value="append">
-        <div>
-          <div class="mode-option-label">Add these clients to my book</div>
-          <div class="mode-option-desc">Use this only for new clients. Anyone already in your book will show up twice.</div>
-        </div>
-      </label>
-    </div>
-    <div class="modal-field" id="version-name-field">
-      <label for="version-name-input">Name for this upload</label>
-      <input type="text" id="version-name-input" placeholder="e.g. Q2 2026 Upload">
-    </div>
-    <div class="modal-btns">
-      <button class="modal-btn secondary" onclick="closeUploadModal()">Cancel</button>
-      <button class="modal-btn primary" onclick="confirmUpload()">Upload clients</button>
-    </div>
-  </div>
-</div>
 
 
 <script>

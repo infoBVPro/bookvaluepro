@@ -1076,7 +1076,7 @@ async function initFromSupabase() {
   // Book chip in the header (leads don't depend on an uploaded book)
   bvpBook = await bvpGetActiveBook(bvpSession.user.id);
   const bnEl = document.getElementById('book-name');
-  if (bnEl) bnEl.textContent = bvpBook ? (bvpBook.file_name + ' — ' + bvpBook.policy_count + ' policies') : 'No book uploaded';
+  if (bnEl) bnEl.textContent = bvpBook ? ((bvpBook.policy_count || 0).toLocaleString() + ' clients') : 'No book uploaded';
 
   await loadLeadsForOutreach();
   renderLeadsTab();

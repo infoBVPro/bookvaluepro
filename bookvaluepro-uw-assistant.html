@@ -1123,7 +1123,7 @@ async function initFromSupabase() {
 
   bvpBook = await bvpGetActiveBook(bvpSession.user.id);
   const bnEl = document.getElementById('book-name');
-  if (bnEl) bnEl.textContent = bvpBook ? (bvpBook.file_name + ' — ' + bvpBook.policy_count + ' policies') : 'No book uploaded';
+  if (bnEl) bnEl.textContent = bvpBook ? ((bvpBook.policy_count || 0).toLocaleString() + ' clients') : 'No book uploaded';
 
   // Load the UW reference data. The condition and medication boxes are
   // connected as soon as their (small) lists arrive; the Check button waits

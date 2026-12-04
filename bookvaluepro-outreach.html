@@ -1651,7 +1651,7 @@ async function initFromSupabase() {
       });
 
       const bnEl = document.getElementById('book-name');
-      if (bnEl) bnEl.textContent = bvpBook.file_name + ' — ' + bvpBook.policy_count + ' policies';
+      if (bnEl) bnEl.textContent = (bvpBook.policy_count || 0).toLocaleString() + ' clients';
 
       hideLoadingState();
       renderAll();

@@ -963,6 +963,206 @@ async function bvpUploadBook(agentId, fileName, policies, mode = 'version', vers
   return bookId;
 }
 
+// ── MERGE UPLOADS (2026-12-04) ───────────────────────────────
+// A client upload UPDATES the agent's book instead of replacing it:
+//   • each file row is matched to a client already in the book
+//       1st: name + birth date + carrier + effective date + state (bvpClientKey)
+//       2nd: name + birth date + carrier, when that's unique on both sides
+//            (catches a moved client or a corrected effective date)
+//   • matched → updated from the file, except fields the agent changed on the
+//     Clients page (edited_fields) and except blanks/unreadable values in the
+//     file (a good value on file is never erased)
+//   • not matched → added as a new client
+//   • active clients of the SAME carrier(s) as the file that aren't in it →
+//     flagged (missing_from_upload_at). Nothing is ever deleted by an upload.
+// Columns the agent can protect by editing, grouped as they're edited.
+const BVP_EDIT_GROUPS = {
+  first_name: ['first_name'], last_name: ['last_name'], email: ['email'], phone: ['phone'],
+  plan_type: ['plan_type'], dob: ['dob', 'attained_age'], eff_date: ['eff_date', 'eff_month', 'duration_yr'],
+  issued_state: ['issued_state'], enrollment_type: ['enrollment_type'],
+  premium: ['curr_prem', 'comm_prem', 'premium_mode', 'premium_checked'],
+};
+// Upload field key → the columns it fills.
+const BVP_UPLOAD_COLUMNS = {
+  FirstName: ['first_name'], LastName: ['last_name'], Email: ['email'], Phone: ['phone'],
+  PlanType: ['plan_type'], DOB: ['dob', 'attained_age'], EffectiveDte: ['eff_date', 'eff_month', 'duration_yr'],
+  IssuedState: ['issued_state'], EnrollmentType: ['enrollment_type'],
+  CurrPremium: ['curr_prem'], CommPremium: ['comm_prem'],
+};
+// Which edit group protects a column.
+const _bvpGroupOf = col => Object.keys(BVP_EDIT_GROUPS).find(g => BVP_EDIT_GROUPS[g].includes(col));
+// upload_issues key → edit group.
+const _BVP_ISSUE_GROUP = { dob: 'dob', eff_date: 'eff_date', issued_state: 'issued_state', curr_prem: 'premium', comm_prem: 'premium', premium_mode: 'premium', enrollment_type: 'enrollment_type' };
+
+// Looser match key: names + birth date + carrier.
+function bvpClientKeyLoose(p) {
+  const n = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+  const first = n(p.first_name), last = n(p.last_name);
+  const dob = p.dob ? String(p.dob).slice(0, 10) : '';
+  if (!dob || !(first || last)) return null;
+  return [first, last, dob, n(p.company)].join('|');
+}
+
+// Pairs file rows with existing clients. Returns { pairs: [[fileRow, existing]], added: [fileRow] }.
+function bvpMatchClients(fileRows, existing) {
+  const used = new Set();
+  const byKey = new Map(), byLoose = new Map();
+  existing.forEach(e => {
+    const k = bvpClientKey(e); if (k) (byKey.get(k) || byKey.set(k, []).get(k)).push(e);
+    const l = bvpClientKeyLoose(e); if (l) (byLoose.get(l) || byLoose.set(l, []).get(l)).push(e);
+  });
+  const fileLoose = new Map();
+  fileRows.forEach(r => { const l = bvpClientKeyLoose(r); if (l) fileLoose.set(l, (fileLoose.get(l) || 0) + 1); });
+  const pairs = [], added = [], second = [];
+  fileRows.forEach(r => {
+    const k = bvpClientKey(r);
+    const hit = k && (byKey.get(k) || []).find(e => !used.has(e.id));
+    if (hit) { used.add(hit.id); pairs.push([r, hit]); } else second.push(r);
+  });
+  second.forEach(r => {
+    const l = bvpClientKeyLoose(r);
+    const cands = l ? (byLoose.get(l) || []).filter(e => !used.has(e.id)) : [];
+    if (cands.length === 1 && fileLoose.get(l) === 1) { used.add(cands[0].id); pairs.push([r, cands[0]]); }
+    else added.push(r);
+  });
+  return { pairs, added, matchedIds: used };
+}
+
+// The changes a file row makes to an existing client (only columns the file
+// actually has, never over an agent edit, never erasing a value with a blank).
+function bvpMergeChanges(fileRow, existing, mappedKeys) {
+  const edited = new Set(Array.isArray(existing.edited_fields) ? existing.edited_fields : []);
+  const blank = v => v === null || v === undefined || v === '' || (typeof v === 'number' && isNaN(v));
+  const changes = {};
+  const same = (a, b) => (typeof a === 'number' || typeof b === 'number')
+    ? Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005
+    : String(a ?? '') === String(b ?? '');
+  mappedKeys.forEach(key => {
+    (BVP_UPLOAD_COLUMNS[key] || []).forEach(col => {
+      if (edited.has(_bvpGroupOf(col))) return;
+      let v = fileRow[col];
+      if ((col === 'curr_prem' || col === 'comm_prem') && !(Number(v) > 0)) return; // missing premium: keep what's on file
+      if (col === 'issued_state' && !bvpNormalizeState(v)) return;                   // unreadable state: keep what's on file
+      if (blank(v)) return;
+      if (!same(v, existing[col])) changes[col] = v;
+    });
+  });
+  // A new premium from the file gets checked again; the payment mode follows the premium.
+  if (('curr_prem' in changes || 'comm_prem' in changes) && !edited.has('premium')) {
+    changes.premium_mode = fileRow.premium_mode;
+    changes.premium_checked = false;
+  }
+  // Problems the file had: keep one only where the client still has no value
+  // for that field and the agent hasn't fixed it.
+  const raw = { ...(existing.upload_issues || {}) };
+  const fileIssues = fileRow.upload_issues || {};
+  Object.keys(_BVP_ISSUE_GROUP).forEach(k => {
+    if (edited.has(_BVP_ISSUE_GROUP[k])) { delete raw[k]; return; }
+    if (k === 'premium_mode') {
+      if ('premium_mode' in changes) { if (fileIssues[k] != null) raw[k] = fileIssues[k]; else delete raw[k]; }
+      return;
+    }
+    const val = k in changes ? changes[k] : existing[k];
+    const has = (k === 'curr_prem' || k === 'comm_prem') ? Number(val) > 0
+      : k === 'issued_state' ? !!bvpNormalizeState(val) : !blank(val);
+    if (has) delete raw[k];
+    else if (fileIssues[k] != null) raw[k] = fileIssues[k];
+  });
+  const before = JSON.stringify(existing.upload_issues || null);
+  const after = Object.keys(raw).length ? raw : null;
+  if (JSON.stringify(after) !== before) changes.upload_issues = after;
+  // The stored cohort follows the file when the agent hasn't set one.
+  if (existing.priority_override == null && fileRow.calc_priority != null && fileRow.calc_priority !== existing.calc_priority) {
+    changes.calc_priority = fileRow.calc_priority; changes.priority = fileRow.calc_priority;
+  }
+  return changes;
+}
+
+// Merges an upload into the agent's book. `fileRows` are policy rows as built
+// by the Upload page; `mappedKeys` are the upload fields the file has a column
+// for; `fileCarriers` are the carriers (internal names) the file covers.
+// Returns { bookId, added, updated, unchanged, reactivated, missing, missingByCarrier, failed }.
+async function bvpMergeBook(agentId, agentEmail, fileName, fileRows, mappedKeys, fileCarriers, onProgress = null) {
+  const now = new Date().toISOString();
+  const out = { bookId: null, added: 0, updated: 0, unchanged: 0, reactivated: 0, missing: 0, missingByCarrier: {}, failed: 0 };
+  const say = m => { if (onProgress) onProgress(m); };
+
+  // 1. The agent's book (created on the first upload).
+  let book = await bvpGetActiveBook(agentId);
+  if (!book) {
+    const { data, error } = await bvp.from('books').insert({
+      agent_id: agentId, agent_email: agentEmail || null, file_name: fileName, version_name: 'My book',
+      is_active: true, policy_count: 0,
+    }).select().single();
+    if (error) throw new Error('Could not create your book: ' + error.message);
+    book = data;
+  }
+  out.bookId = book.id;
+
+  // 2. Everyone already in it (active and lapsed).
+  say('Matching your clients…');
+  const existing = await _bvpFetchAllRows(opts => bvp.from('policies').select('*', opts).eq('book_id', book.id));
+  const { pairs, added, matchedIds } = bvpMatchClients(fileRows, existing);
+
+  // 3. Matched clients: update what changed, mark them seen.
+  say('Updating clients you already have…');
+  const seenOnly = [];
+  const jobs = [];
+  pairs.forEach(([r, e]) => {
+    const ch = bvpMergeChanges(r, e, mappedKeys);
+    if (e.status === 'lapsed') { ch.status = 'active'; ch.lapsed_at = null; out.reactivated++; }
+    if (Object.keys(ch).length) { ch.last_seen_at = now; ch.missing_from_upload_at = null; jobs.push({ id: e.id, ch }); out.updated++; }
+    else { seenOnly.push(e.id); out.unchanged++; }
+  });
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const j = jobs[next++];
+      const { error } = await bvp.from('policies').update(j.ch).eq('id', j.id);
+      if (error) { console.error('bvpMergeBook update', error); out.failed++; out.updated--; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, jobs.length) }, worker));
+  for (let i = 0; i < seenOnly.length; i += 200) {
+    const { error } = await bvp.from('policies').update({ last_seen_at: now, missing_from_upload_at: null }).in('id', seenOnly.slice(i, i + 200));
+    if (error) console.error('bvpMergeBook seen', error);
+  }
+
+  // 4. New clients.
+  say('Adding new clients…');
+  let idx = existing.reduce((m, e) => Math.max(m, Number(e.policy_idx) || 0), 0);
+  const rows = added.map(r => ({ ...r, policy_idx: ++idx, book_id: book.id, agent_id: agentId, status: 'active', last_seen_at: now }));
+  for (let i = 0; i < rows.length; i += 100) {
+    const chunk = rows.slice(i, i + 100);
+    const { data, error } = await bvp.from('policies').insert(chunk).select('id');
+    if (error) { console.error('bvpMergeBook insert', error); out.failed += chunk.length; continue; }
+    out.added += (data || []).length;
+  }
+
+  // 5. Same-carrier clients that weren't in the file.
+  const carriers = new Set(fileCarriers || []);
+  const missing = existing.filter(e => !matchedIds.has(e.id) && e.status !== 'lapsed' && carriers.has(e.company));
+  for (let i = 0; i < missing.length; i += 200) {
+    const { error } = await bvp.from('policies').update({ missing_from_upload_at: now }).in('id', missing.slice(i, i + 200).map(e => e.id));
+    if (error) console.error('bvpMergeBook missing', error);
+  }
+  out.missing = missing.length;
+  missing.forEach(e => { out.missingByCarrier[e.company] = (out.missingByCarrier[e.company] || 0) + 1; });
+
+  // 6. Book totals.
+  const activeCount = existing.filter(e => e.status !== 'lapsed').length + out.reactivated + out.added;
+  await bvp.from('books').update({ policy_count: activeCount, uploaded_at: now, file_name: fileName, ...(agentEmail ? { agent_email: agentEmail } : {}) }).eq('id', book.id);
+  return out;
+}
+
+// Removes every client (and every saved upload) for the agent. Leads aren't touched.
+async function bvpRemoveAllClients(agentId) {
+  const { error: e1 } = await bvp.from('policies').delete().eq('agent_id', agentId);
+  if (e1) throw new Error(e1.message);
+  const { error: e2 } = await bvp.from('books').delete().eq('agent_id', agentId);
+  if (e2) throw new Error(e2.message);
+}
+
 // ── POLICYHOLDER CLASSIFICATION (cohort) ─────────────────────
 // 1 = Save & Switch, 2 = Steady Book, 3 = Loyalty Watch.
 // Business rules: Issue Age (rows) x Policy Duration Year 1..11 (columns).
@@ -1094,7 +1294,7 @@ function bvpClientIssues(p, today = new Date()) {
 // same book (same name, birth date, carrier, effective date and state).
 function bvpMarkDuplicates(policies) {
   const groups = new Map();
-  policies.forEach(p => { const k = bvpClientKey(p); if (k) (groups.get(k) || groups.set(k, []).get(k)).push(p); });
+  policies.forEach(p => { if (p.status === 'lapsed') return; const k = bvpClientKey(p); if (k) (groups.get(k) || groups.set(k, []).get(k)).push(p); });
   groups.forEach(list => {
     if (list.length < 2) return;
     list.forEach(p => p._issues.check.push({ field: null,
@@ -1105,19 +1305,24 @@ function bvpMarkDuplicates(policies) {
 // Live fields + data-quality flags for one row (also used after an edit).
 function bvpPreparePolicy(p, asOf = new Date()) {
   bvpApplyLiveFields(p, asOf);
-  p._issues = bvpClientIssues(p, asOf);
-  p._excluded = p._issues.fix.length > 0;
+  p._lapsed = p.status === 'lapsed';
+  // A lapsed client has nothing to fix or check: they're simply not counted.
+  p._issues = p._lapsed ? { fix: [], check: [] } : bvpClientIssues(p, asOf);
+  p._excluded = p._lapsed || p._issues.fix.length > 0;
   return p;
 }
 
 // ── POLICIES ─────────────────────────────────────────────────
 // Pages through the whole book (a single request stops at 1,000 rows).
-async function bvpGetPolicies(bookId) {
+// Lapsed clients are left out (they aren't part of the book's value or
+// outreach); the Clients page asks for them with { includeLapsed: true }.
+async function bvpGetPolicies(bookId, opts = {}) {
   let data;
   try {
-    data = await _bvpFetchAllRows(opts => bvp.from('policies').select('*', opts).eq('book_id', bookId)
+    data = await _bvpFetchAllRows(o => bvp.from('policies').select('*', o).eq('book_id', bookId)
       .order('priority').order('policy_idx'));
   } catch (error) { console.error('bvpGetPolicies:', error); return []; }
+  if (!opts.includeLapsed) data = (data || []).filter(p => p.status !== 'lapsed');
   const now = new Date();
   const rows = (data || []).map(p => bvpPreparePolicy(p, now));
   bvpMarkDuplicates(rows);

@@ -820,7 +820,7 @@ async function initFromSupabase() {
   if (nameEl) nameEl.textContent = bvpSession.user.email;
   const book = await bvpGetActiveBook(bvpSession.user.id);
   const bnEl = document.getElementById('book-name');
-  if (bnEl) bnEl.textContent = book ? (book.file_name + ' — ' + book.policy_count + ' policies') : 'No book uploaded';
+  if (bnEl) bnEl.textContent = book ? ((book.policy_count || 0).toLocaleString() + ' clients') : 'No book uploaded';
   loadHHRules();
 }
 

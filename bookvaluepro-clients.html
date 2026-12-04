@@ -349,6 +349,18 @@ tr.row-fix { background: #fdf3f2; }
 .field-group.flagged-check .field-value, .field-group.flagged-check .field-input { border-color: #ecc96a; background: #fffbef; }
 .field-note { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; line-height: 1.4; }
 .excluded-val { color: var(--text-muted); font-weight: 400; font-size: 12px; }
+/* ── LAPSED / NOT IN UPLOAD / REMOVE (2026-12-04) ── */
+tr.row-lapsed td { opacity: .55; }
+.attn-chip.missing { background: #eef1f4; color: #4a5866; border: 1px solid #d5dce3; }
+.attn-chip.lapsed { background: #eef1f4; color: #4a5866; border: 1px solid #d5dce3; }
+.attn-box.status { background: #f2f5f8; border: 1px solid #d5dce3; color: #34414e; }
+.attn-box button.danger, .manage-row button.danger { color: #a93226; }
+.manage-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.manage-row button { font: inherit; font-size: 12.5px; font-weight: 600; border-radius: 7px; padding: 6px 12px; cursor: pointer; border: 1px solid var(--border); background: white; color: var(--text); }
+.btn-remove-all { font: inherit; font-size: 12.5px; background: none; border: none; color: #a93226; cursor: pointer; padding: 6px 4px; text-decoration: underline; }
+.remove-input { width: 100%; font: inherit; font-size: 15px; letter-spacing: .08em; padding: 10px 12px; border: 1.5px solid var(--border); border-radius: 9px; margin-top: 8px; }
+.btn-remove-go { background: #a93226 !important; }
+.btn-remove-go:disabled { opacity: .45; cursor: not-allowed; }
 .panel-actions {
   padding: 1.25rem 1.5rem; border-top: 1px solid var(--border);
   display: flex; gap: 10px; background: var(--light-bg);
@@ -694,6 +706,8 @@ body { padding-left: 64px; }
       <option value="any">Needs attention</option>
       <option value="fix">Needs fixing (not counted)</option>
       <option value="check">Something to check</option>
+      <option value="missing">Not in latest upload</option>
+      <option value="lapsed">Lapsed</option>
     </select>
     <div class="toolbar-right">
       <button class="btn-clear" onclick="clearFilters()">Clear filters</button>
@@ -701,6 +715,7 @@ body { padding-left: 64px; }
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Export
       </button>
+      <button class="btn-remove-all" id="btn-remove-all" onclick="openRemoveAll()">Remove all clients…</button>
     </div>
   </div>
 
@@ -956,6 +971,26 @@ body { padding-left: 64px; }
 </div>
 
 <!-- EXPORT MODAL -->
+<!-- Remove all clients (2026-12-04) -->
+<div class="export-overlay" id="remove-overlay">
+  <div class="export-modal">
+    <div class="export-modal-header">
+      <div class="export-modal-title">Remove all clients?</div>
+      <div class="export-modal-sub" id="remove-sub">This permanently removes every client in your book.</div>
+    </div>
+    <div class="export-modal-body">
+      <p style="font-size:13.5px;line-height:1.55;margin:0 0 10px;">Their values, cohorts and the changes you've made here are deleted and can't be recovered. Your leads and sent-email history aren't affected. You'd need to upload your files again to see your book.</p>
+      <label for="remove-input" style="font-size:13px;font-weight:600;">Type <strong>DELETE</strong> to confirm</label>
+      <input class="remove-input" id="remove-input" autocomplete="off" oninput="document.getElementById('btn-remove-go').disabled = this.value.trim() !== 'DELETE'">
+      <div class="save-msg" id="remove-msg" style="margin-top:10px;"></div>
+    </div>
+    <div class="export-modal-footer">
+      <button class="btn-export-cancel" onclick="closeRemoveAll()">Cancel</button>
+      <button class="btn-export-go btn-remove-go" id="btn-remove-go" disabled onclick="runRemoveAll()">Remove all clients</button>
+    </div>
+  </div>
+</div>
+
 <div class="export-overlay" id="export-overlay">
   <div class="export-modal">
     <div class="export-modal-header">
@@ -979,7 +1014,7 @@ body { padding-left: 64px; }
         <div class="export-preview-row"><span class="export-preview-key">Rows</span><span class="export-preview-val" id="prev-rows">—</span></div>
         <div class="export-preview-row"><span class="export-preview-key">Columns</span><span class="export-preview-val">12 (all fields)</span></div>
         <div class="export-preview-row"><span class="export-preview-key">Priority color-coding</span><span class="export-preview-val">P1 Green · P2 Blue · P3 Amber</span></div>
-        <div class="export-preview-row"><span class="export-preview-key">Summary row</span><span class="export-preview-val">Totals 0026 averages at bottom</span></div>
+        <div class="export-preview-row"><span class="export-preview-key">Summary row</span><span class="export-preview-val">Totals &amp; averages at bottom</span></div>
         <div class="export-preview-row"><span class="export-preview-key">Format</span><span class="export-preview-val">.xlsx (Excel)</span></div>
       </div>
       <div class="export-section-label">File name</div>
@@ -1049,8 +1084,8 @@ let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
 
   bvpBook = await bvpGetActiveBook(view.agentId);
   if (bvpBook) {
-    document.getElementById('book-name').textContent = bvpBook.file_name + ' — ' + bvpBook.policy_count + ' policies';
-    const policies = await bvpGetPolicies(bvpBook.id);
+    document.getElementById('book-name').textContent = (bvpBook.policy_count || 0).toLocaleString() + ' clients';
+    const policies = await bvpGetPolicies(bvpBook.id, { includeLapsed: true });
     // Enrich with live NPV from Supabase commission rates
     await bvpLoadCarriers(); // carrier master list (Supabase `carriers` table)
     // Same assumptions as the dashboard: the book's own discount rate and savings %.
@@ -1059,12 +1094,15 @@ let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
     allClients = enriched.map(toClient);
     buildFilterOptions();
     // Opened from the upload summary: show the clients that need attention.
-    if (new URLSearchParams(location.search).get('attention')) document.getElementById('filter-attention').value = 'any';
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('attention')) document.getElementById('filter-attention').value = 'any';
+    if (qs.get('view') === 'missing') document.getElementById('filter-attention').value = 'missing';
+    if (BVP_READ_ONLY) document.getElementById('btn-remove-all').style.display = 'none';
     renderAttentionBanner();
     applyFilters();
     document.getElementById('loading-state').style.display = 'none';
     document.getElementById('clients-table').style.display = 'table';
-    document.getElementById('client-count').textContent = allClients.length + ' policies';
+    document.getElementById('client-count').textContent = allClients.filter(c => c.status !== 'lapsed').length + ' clients';
     // Opened from Agency Clients with ?client=<id>: show that client's record.
     const wantClient = new URLSearchParams(location.search).get('client');
     const match = wantClient && allClients.find(c => String(c.id) === wantClient);
@@ -1090,6 +1128,8 @@ function toClient(p) {
 // check → counted, but flagged
 const attnFix   = c => !!(c._issues && c._issues.fix.length);
 const attnCheck = c => !attnFix(c) && !!(c._issues && c._issues.check.length);
+// Active client that an upload for their carrier didn't include.
+const isMissing = c => c.status !== 'lapsed' && !!c.missing_from_upload_at;
 
 function renderAttentionBanner() {
   const b = document.getElementById('attn-banner');
@@ -1143,6 +1183,10 @@ function applyFilters() {
     if (state    && c.issued_state  !== state)            return false;
     if (planType && c.plan_type     !== planType)         return false;
     if (giRight  && c.gi_right      !== giRight)          return false;
+    // Lapsed clients only show under the Lapsed filter.
+    if (attn === 'lapsed') { if (c.status !== 'lapsed') return false; }
+    else if (c.status === 'lapsed')                       return false;
+    if (attn === 'missing' && !isMissing(c))              return false;
     if (attn === 'fix'   && !attnFix(c))                  return false;
     if (attn === 'check' && !attnCheck(c))                return false;
     if (attn === 'any'   && !attnFix(c) && !attnCheck(c)) return false;
@@ -1208,12 +1252,12 @@ function renderTable() {
   }
 
   empty.style.display = 'none';
-  document.getElementById('client-count').textContent = filtered.length + ' of ' + allClients.length + ' policies';
+  document.getElementById('client-count').textContent = filtered.length + ' of ' + allClients.filter(c => c.status !== 'lapsed').length + ' clients' + (allClients.some(c => c.status === 'lapsed') ? ` (+${allClients.filter(c => c.status === 'lapsed').length} lapsed)` : '');
 
   tbody.innerHTML = page.map(c => `
-    <tr onclick="openPanel('${c.id}')" class="${attnFix(c) ? 'row-fix' : attnCheck(c) ? 'row-check' : ''}">
+    <tr onclick="openPanel('${c.id}')" class="${c.status === 'lapsed' ? 'row-lapsed' : attnFix(c) ? 'row-fix' : attnCheck(c) ? 'row-check' : ''}">
       <td><span class="policy-num">#${String(c.policy_idx).padStart(4,'0')}</span></td>
-      <td><span class="${c.name ? 'client-name' : 'client-name unnamed'}">${c.name ? bvpEsc(c.name) : 'Unnamed client'}</span>${attnFix(c) ? '<span class="attn-chip fix" title="Not counted in book value until fixed">Fix</span>' : attnCheck(c) ? '<span class="attn-chip check">Check</span>' : ''}</td>
+      <td><span class="${c.name ? 'client-name' : 'client-name unnamed'}">${c.name ? bvpEsc(c.name) : 'Unnamed client'}</span>${c.status === 'lapsed' ? '<span class="attn-chip lapsed">Lapsed</span>' : attnFix(c) ? '<span class="attn-chip fix" title="Not counted in book value until fixed">Fix</span>' : attnCheck(c) ? '<span class="attn-chip check">Check</span>' : ''}${isMissing(c) ? '<span class="attn-chip missing" title="Not in your latest upload for this carrier">Not in upload</span>' : ''}</td>
       <td>${priorityBadge(c.priority, c.priority_override != null && !c._loyaltyLocked)}</td>
       <td><span class="carrier-tag">${c.company ? bvpCarrierDisplay(c.company) : '—'}</span></td>
       <td>${c.issued_state ? bvpEsc(c.issued_state) : '—'}</td>
@@ -1225,7 +1269,7 @@ function renderTable() {
       <td>Yr ${c.duration_yr || '—'}</td>
       <td class="premium-val">${c.curr_prem ? '$' + c.curr_prem.toFixed(2) : '—'}</td>
       <td class="premium-val bvp-money">${c.comm_prem ? '$' + c.comm_prem.toFixed(2) : '—'}</td>
-      <td class="npv-val bvp-money">${attnFix(c) ? '<span class="excluded-val">Not counted</span>' : c.curr_npv != null ? '$' + Math.round(c.curr_npv).toLocaleString() : '—'}</td>
+      <td class="npv-val bvp-money">${c.status === 'lapsed' ? '<span class="excluded-val">Lapsed</span>' : attnFix(c) ? '<span class="excluded-val">Not counted</span>' : c.curr_npv != null ? '$' + Math.round(c.curr_npv).toLocaleString() : '—'}</td>
       <td class="contact-cell">${contactCell(c)}</td>
     </tr>
   `).join('');
@@ -1405,6 +1449,84 @@ function attentionBox(c) {
   return html;
 }
 
+// Lapsed / not in the latest upload (2026-12-04).
+function statusBox(c) {
+  const canEdit = !BVP_READ_ONLY && !editMode;
+  const when = d => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  if (c.status === 'lapsed') {
+    return `<div class="attn-box status"><div class="attn-box-title">Lapsed${c.lapsed_at ? ' since ' + when(c.lapsed_at) : ''}</div>
+      Not counted in your book value or outreach.
+      ${canEdit ? `<div class="attn-actions"><button type="button" onclick="setClientStatus('active')">Mark active again</button><button type="button" class="danger" onclick="removeClient()">Remove client</button></div>` : ''}</div>`;
+  }
+  if (isMissing(c)) {
+    return `<div class="attn-box status"><div class="attn-box-title">Not in your latest ${bvpEsc(bvpCarrierDisplay(c.company) || '')} upload (${when(c.missing_from_upload_at)})</div>
+      They may have lapsed, cancelled or switched carriers. Or the file may not have included everyone. Nothing changes unless you choose.
+      ${canEdit ? `<div class="attn-actions"><button type="button" onclick="setClientStatus('lapsed')">Mark as lapsed</button><button type="button" onclick="keepClient()">Keep as active</button><button type="button" class="danger" onclick="removeClient()">Remove client</button></div>` : ''}</div>`;
+  }
+  return '';
+}
+
+async function setClientStatus(status) {
+  if (!activeClient || BVP_READ_ONLY) return;
+  const ch = status === 'lapsed'
+    ? { status: 'lapsed', lapsed_at: new Date().toISOString(), missing_from_upload_at: null }
+    : { status: 'active', lapsed_at: null };
+  const { error } = await bvp.from('policies').update(ch).eq('id', activeClient.id);
+  if (error) { showExportToast('⚠ Could not save: ' + error.message); return; }
+  await recomputeClient({ ...activeClient, ...ch });
+  showExportToast(status === 'lapsed' ? 'Marked as lapsed' : 'Marked active');
+}
+
+async function keepClient() {
+  if (!activeClient || BVP_READ_ONLY) return;
+  const { error } = await bvp.from('policies').update({ missing_from_upload_at: null }).eq('id', activeClient.id);
+  if (error) { showExportToast('⚠ Could not save: ' + error.message); return; }
+  await recomputeClient({ ...activeClient, missing_from_upload_at: null });
+  showExportToast('Kept as active');
+}
+
+async function removeClient() {
+  if (!activeClient || BVP_READ_ONLY) return;
+  const name = activeClient.name || `policy #${String(activeClient.policy_idx).padStart(4, '0')}`;
+  if (!confirm(`Remove ${name} from your book?\n\nThis can't be undone. If they've lapsed, "Mark as lapsed" keeps their record instead.`)) return;
+  const { error } = await bvp.from('policies').delete().eq('id', activeClient.id);
+  if (error) { showExportToast('⚠ Could not remove: ' + error.message); return; }
+  const id = activeClient.id;
+  allClients = allClients.filter(x => x.id !== id);
+  filtered = filtered.filter(x => x.id !== id);
+  refreshIssues();
+  closePanel();
+  renderAttentionBanner();
+  applyFilters();
+  showExportToast(`${name} removed`);
+}
+
+// Remove all clients: one confirmation, typing DELETE.
+function openRemoveAll() {
+  const n = allClients.length;
+  document.getElementById('remove-sub').textContent = `This permanently removes all ${n.toLocaleString()} client${n === 1 ? '' : 's'} in your book.`;
+  document.getElementById('remove-input').value = '';
+  document.getElementById('btn-remove-go').disabled = true;
+  document.getElementById('remove-msg').textContent = '';
+  document.getElementById('remove-overlay').classList.add('active');
+  setTimeout(() => document.getElementById('remove-input').focus(), 50);
+}
+function closeRemoveAll() { document.getElementById('remove-overlay').classList.remove('active'); }
+async function runRemoveAll() {
+  if (BVP_READ_ONLY || document.getElementById('remove-input').value.trim() !== 'DELETE') return;
+  const btn = document.getElementById('btn-remove-go');
+  btn.disabled = true; btn.textContent = 'Removing…';
+  try {
+    await bvpRemoveAllClients(VIEW.agentId);
+    window.location.href = 'bookvaluepro-upload.html';
+  } catch (e) {
+    const msg = document.getElementById('remove-msg');
+    msg.textContent = 'Could not remove your clients: ' + e.message;
+    msg.className = 'save-msg error';
+    btn.disabled = false; btn.textContent = 'Remove all clients';
+  }
+}
+
 const PLAN_CHOICES = ['A', 'F', 'G', 'HD F', 'HD G', 'N'];
 const ENROLL_CHOICES = ['OpenEnrollment', 'Underwritten', 'StateGuaranteedIssue', 'FederalGuaranteedIssue', 'Disabled'];
 
@@ -1419,7 +1541,8 @@ function renderPanel() {
   const planKey = bvpPlanKey(c.plan_type);
   const premMode = c.premium_mode || 'monthly';
 
-  document.getElementById('panel-body').innerHTML = saveMsg + attentionBox(c) + `
+  const editNote = editMode ? `<div class="field-note" style="margin:0 0 12px;">Changes you make here are kept when you upload your files again.</div>` : '';
+  document.getElementById('panel-body').innerHTML = saveMsg + editNote + statusBox(c) + attentionBox(c) + `
     <div class="panel-section">
       <div class="panel-section-title">Identity</div>
       <div class="field-grid">
@@ -1548,11 +1671,11 @@ function renderPanel() {
       <div class="field-grid">
         <div class="field-group bvp-money">
           <div class="field-label">Current LTV</div>
-          <div class="field-value mono highlight">${attnFix(c) ? '<span class="excluded-val">Not counted until fixed</span>' : fmtNPV(c.curr_npv)}</div>
+          <div class="field-value mono highlight">${c.status === 'lapsed' ? '<span class="excluded-val">Lapsed: not counted</span>' : attnFix(c) ? '<span class="excluded-val">Not counted until fixed</span>' : fmtNPV(c.curr_npv)}</div>
         </div>
         <div class="field-group bvp-money">
           <div class="field-label">Renewal LTV</div>
-          <div class="field-value mono highlight">${attnFix(c) ? '<span class="excluded-val">Not counted until fixed</span>' : fmtNPV(c.ren_npv)}
+          <div class="field-value mono highlight">${c.status === 'lapsed' ? '<span class="excluded-val">Lapsed: not counted</span>' : attnFix(c) ? '<span class="excluded-val">Not counted until fixed</span>' : fmtNPV(c.ren_npv)}
             ${c.ren_carrier && !attnFix(c) ? `<span class="ren-npv-agent">Agent</span>` : ''}
           </div>
         </div>
@@ -1606,6 +1729,18 @@ function renderPanel() {
         </div>
       </div>
     </div>
+
+    ${BVP_READ_ONLY || editMode ? '' : `
+    <div class="panel-section">
+      <div class="panel-section-title">Manage client</div>
+      <div class="manage-row">
+        ${c.status === 'lapsed'
+          ? `<button type="button" onclick="setClientStatus('active')">Mark active again</button>`
+          : `<button type="button" onclick="setClientStatus('lapsed')">Mark as lapsed</button>`}
+        <button type="button" class="danger" onclick="removeClient()">Remove client</button>
+      </div>
+      <div class="field-note" style="margin-top:6px;">Lapsed clients aren't counted in your book value or outreach, but you can still find them under the Lapsed filter. Removing deletes the client for good.</div>
+    </div>`}
   `;
 
   document.getElementById('btn-save').style.display   = editMode ? 'flex' : 'none';
@@ -1736,10 +1871,22 @@ async function saveClient() {
     curr_prem:       currPrem ?? 0,
     comm_prem:       commPrem ?? 0,
   };
+  // Fields the agent changed here are kept when they upload again (2026-12-04).
+  // The plan menu shows "Plan N" for a stored "N": same plan, so keep the stored text.
+  if (updates.plan_type && bvpPlanKey(updates.plan_type) && bvpPlanKey(updates.plan_type) === bvpPlanKey(activeClient.plan_type)) {
+    updates.plan_type = activeClient.plan_type;
+  }
+  const edited = new Set(Array.isArray(activeClient.edited_fields) ? activeClient.edited_fields : []);
+  const differs = (a, b) => String(a ?? '').trim() !== String(b ?? '').trim();
+  ['first_name', 'last_name', 'email', 'phone', 'plan_type', 'dob', 'eff_date', 'issued_state', 'enrollment_type'].forEach(f => {
+    const before = f === 'enrollment_type' ? (activeClient.enrollment_type || 'OpenEnrollment') : f === 'dob' || f === 'eff_date' ? (activeClient[f] || '').slice(0, 10) : activeClient[f];
+    if (differs(updates[f], before)) edited.add(f);
+  });
   // A premium changed by the agent counts as checked.
   const premChanged = Math.abs((updates.curr_prem || 0) - (Number(activeClient.curr_prem) || 0)) > 0.004
                    || Math.abs((updates.comm_prem || 0) - (Number(activeClient.comm_prem) || 0)) > 0.004;
-  if (premChanged) updates.premium_checked = true;
+  if (premChanged) { updates.premium_checked = true; edited.add('premium'); }
+  updates.edited_fields = [...edited];
   // Values the upload couldn't read are dropped once the field has a value.
   const raw = { ...(activeClient.upload_issues || {}) };
   if (updates.dob) delete raw.dob;

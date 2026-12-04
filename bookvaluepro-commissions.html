@@ -512,7 +512,7 @@ let editingCell   = null;
   if (book) {
     // Update book chip
     const chip = document.getElementById('book-name');
-    if (chip) chip.textContent = book.file_name + ' — ' + book.policy_count + ' policies';
+    if (chip) chip.textContent = (book.policy_count || 0).toLocaleString() + ' clients';
 
     const { data: policies, error: polErr } = await bvp
       .from('policies').select('company, issued_state').eq('book_id', book.id);
