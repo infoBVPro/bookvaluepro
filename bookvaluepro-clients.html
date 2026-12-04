@@ -674,6 +674,8 @@ body { padding-left: 64px; }
 
   <!-- Clients that need fixing or checking (2026-11-30) -->
   <div class="attn-banner" id="attn-banner" hidden></div>
+  <!-- Bulk actions for clients not in the latest upload (2026-12-04) -->
+  <div class="attn-banner" id="missing-bar" hidden style="background:#f2f5f8;border-color:#d5dce3;color:#34414e;"></div>
 
   <!-- TOOLBAR -->
   <div class="toolbar">
@@ -715,7 +717,7 @@ body { padding-left: 64px; }
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Export
       </button>
-      <button class="btn-remove-all" id="btn-remove-all" onclick="openRemoveAll()">Remove all clients…</button>
+      <button class="btn-remove-all" id="btn-remove-all" onclick="openRemoveAll('all')">Remove all clients…</button>
     </div>
   </div>
 
@@ -1141,6 +1143,35 @@ function renderAttentionBanner() {
   b.innerHTML = parts.join('<span style="flex-basis:100%;height:0"></span>');
   b.hidden = false;
 }
+function renderMissingBar() {
+  const bar = document.getElementById('missing-bar');
+  const on = document.getElementById('filter-attention').value === 'missing' && !BVP_READ_ONLY;
+  const n = allClients.filter(isMissing).length;
+  if (!on || !n) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.innerHTML = `<span><strong>${n} client${n === 1 ? '' : 's'}</strong> ${n === 1 ? "wasn't" : "weren't"} in your latest upload for ${n === 1 ? 'their' : 'their'} carrier. Handle them one at a time, or all at once:</span>
+    <button type="button" onclick="bulkMissing('lapsed')">Mark all as lapsed</button>
+    <button type="button" onclick="bulkMissing('keep')">Keep all as active</button>
+    <button type="button" style="color:#a93226" onclick="openRemoveAll('missing')">Remove all ${n}…</button>`;
+  bar.hidden = false;
+}
+async function bulkMissing(action) {
+  const ids = allClients.filter(isMissing).map(c => c.id);
+  if (!ids.length) return;
+  const ch = action === 'lapsed'
+    ? { status: 'lapsed', lapsed_at: new Date().toISOString(), missing_from_upload_at: null }
+    : { missing_from_upload_at: null };
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await bvp.from('policies').update(ch).in('id', ids.slice(i, i + 200));
+    if (error) { showExportToast('⚠ Could not save: ' + error.message); return; }
+  }
+  allClients.forEach(c => { if (ids.includes(c.id)) Object.assign(c, ch); });
+  allClients = allClients.map(c => ids.includes(c.id) ? toClient(bvpPreparePolicy({ ...c })) : c);
+  refreshIssues();
+  renderAttentionBanner();
+  applyFilters();
+  showExportToast(action === 'lapsed' ? `${ids.length} marked as lapsed` : `${ids.length} kept as active`);
+}
+
 function showAttention(kind) {
   document.getElementById('filter-attention').value = kind;
   applyFilters();
@@ -1169,6 +1200,7 @@ function buildFilterOptions() {
 
 // ── FILTER + SORT ─────────────────────────────────────────────────────
 function applyFilters() {
+  renderMissingBar();
   const search   = document.getElementById('search-input').value.toLowerCase();
   const carrier  = document.getElementById('filter-carrier').value;
   const priority = document.getElementById('filter-priority').value;
@@ -1502,9 +1534,18 @@ async function removeClient() {
 }
 
 // Remove all clients: one confirmation, typing DELETE.
-function openRemoveAll() {
-  const n = allClients.length;
-  document.getElementById('remove-sub').textContent = `This permanently removes all ${n.toLocaleString()} client${n === 1 ? '' : 's'} in your book.`;
+// Remove all clients, or (scope 'missing') all clients not in the latest
+// upload. One confirmation: type DELETE.
+let _removeScope = 'all';
+function openRemoveAll(scope = 'all') {
+  _removeScope = scope;
+  const n = scope === 'missing' ? allClients.filter(isMissing).length : allClients.length;
+  const many = n === 1 ? 'client' : 'clients';
+  document.querySelector('#remove-overlay .export-modal-title').textContent = scope === 'missing' ? `Remove ${n} ${many} not in your latest upload?` : 'Remove all clients?';
+  document.getElementById('remove-sub').textContent = scope === 'missing'
+    ? `This permanently removes the ${n.toLocaleString()} ${many} shown with "Not in upload".`
+    : `This permanently removes all ${n.toLocaleString()} ${many} in your book.`;
+  document.getElementById('btn-remove-go').textContent = scope === 'missing' ? `Remove ${n} ${many}` : 'Remove all clients';
   document.getElementById('remove-input').value = '';
   document.getElementById('btn-remove-go').disabled = true;
   document.getElementById('remove-msg').textContent = '';
@@ -1515,15 +1556,31 @@ function closeRemoveAll() { document.getElementById('remove-overlay').classList.
 async function runRemoveAll() {
   if (BVP_READ_ONLY || document.getElementById('remove-input').value.trim() !== 'DELETE') return;
   const btn = document.getElementById('btn-remove-go');
+  const label = btn.textContent;
   btn.disabled = true; btn.textContent = 'Removing…';
   try {
+    if (_removeScope === 'missing') {
+      const ids = allClients.filter(isMissing).map(c => c.id);
+      for (let i = 0; i < ids.length; i += 200) {
+        const { error } = await bvp.from('policies').delete().in('id', ids.slice(i, i + 200));
+        if (error) throw new Error(error.message);
+      }
+      allClients = allClients.filter(c => !ids.includes(c.id));
+      refreshIssues();
+      closeRemoveAll();
+      document.getElementById('filter-attention').value = '';
+      renderAttentionBanner();
+      applyFilters();
+      showExportToast(`${ids.length} client${ids.length === 1 ? '' : 's'} removed`);
+      return;
+    }
     await bvpRemoveAllClients(VIEW.agentId);
     window.location.href = 'bookvaluepro-upload.html';
   } catch (e) {
     const msg = document.getElementById('remove-msg');
-    msg.textContent = 'Could not remove your clients: ' + e.message;
+    msg.textContent = 'Could not remove: ' + e.message;
     msg.className = 'save-msg error';
-    btn.disabled = false; btn.textContent = 'Remove all clients';
+    btn.disabled = false; btn.textContent = label;
   }
 }
 
@@ -1603,6 +1660,10 @@ function renderPanel() {
           <div class="field-label">Carrier</div>
           <div class="field-value">${c.company ? e(bvpCarrierDisplay(c.company)) : '—'}</div>
         </div>
+        ${c.policy_number ? `<div class="field-group">
+          <div class="field-label">Carrier Policy #</div>
+          <div class="field-value mono">${e(c.policy_number)}</div>
+        </div>` : ''}
         <div class="field-group${flagCls(flags, 'issued_state')}">
           <div class="field-label">State</div>
           ${editMode

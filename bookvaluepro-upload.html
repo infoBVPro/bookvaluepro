@@ -992,6 +992,16 @@ body { padding-left: 64px; }
         <div class="mode-hint" id="mode-hint">BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.</div>
       </div>
 
+      <!-- No plan column: one plan for the whole file (2026-12-04) -->
+      <div class="mode-box" id="plan-box" style="display:none">
+        <div class="mode-q" id="plan-q">Your file has no plan column. Which plan are these clients on?</div>
+        <select id="file-plan-select" aria-labelledby="plan-q" style="font:inherit;font-size:13px;padding:7px 10px;border:1.5px solid var(--cream-2);border-radius:8px;background:#fff;">
+          <option value="A">Plan A</option><option value="F">Plan F</option><option value="G" selected>Plan G</option>
+          <option value="HD F">Plan HD F</option><option value="HD G">Plan HD G</option><option value="N">Plan N</option>
+        </select>
+        <div class="mode-hint">Used for every client in this file that doesn't already have a plan. You can change one client's plan on the Clients page.</div>
+      </div>
+
       <!-- Leads: where they came from -->
       <div class="source-box" id="source-box">
         <div class="mode-q" id="source-q">Where did these leads come from?</div>
@@ -1086,6 +1096,7 @@ const BOOK_REQUIRED = [
 ];
 const BOOK_OPTIONAL = [
   { key: 'Company',        label: 'Carrier',         required: false, blank: '— none: choose one below —' },
+  { key: 'PolicyNumber',   label: 'Policy Number',   required: false },
   { key: 'FirstName',      label: 'First Name',      required: false },
   { key: 'LastName',       label: 'Last Name',       required: false },
   { key: 'Email',          label: 'Email',           required: false },
@@ -1133,6 +1144,7 @@ const ALIASES = {
   Phone:        ['phone','phone number','phonenumber','phone_number','telephone'],
   PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter','interested plan','plan interest','plan interested'],
   Age:          ['age','current age','attained age'],
+  PolicyNumber: ['policy number','policynumber','policy #','policy no','policy no.','policy num','policy id','certificate number','certificate #','cert number','cert #','cert no','contract number','contract #','member id','policy'],
   Source:       ['source','lead source','leadsource','where from','referral source','origin'],
   NextFollowUp: ['next follow up','next follow-up','nextfollowup','follow up','follow-up','follow up date','followup','next contact','callback date'],
   Notes:        ['notes','note','comments','comment','remarks'],
@@ -1619,6 +1631,7 @@ function updateModeBox() {
 async function validateAndUpdate() {
   if (uploadType === 'leads') return validateLeads();
   updateModeBox();
+  document.getElementById('plan-box').style.display = state.mappings['PlanType'] ? 'none' : '';
   const missing = REQUIRED_FIELDS.filter(f => !state.mappings[f.key]);
 
   if (missing.length > 0) {
@@ -1984,6 +1997,7 @@ async function _doUpload() {
     // How the file's premiums are paid: the radio choice, used for every row
     // without its own (readable) payment mode.
     const fileMode = (document.querySelector('input[name="file-prem-mode"]:checked') || {}).value || 'monthly';
+    const filePlan = document.getElementById('file-plan-select').value || 'G';
     // Number codes in a Payment Mode column: any 3 or 6 means "months between
     // payments" (1 = monthly … 12 = annual); otherwise payments per year.
     const modeNums = (state.rows || []).map(r => String(mapped(r, 'PremiumMode') ?? '').trim()).filter(v => /^\d+$/.test(v));
@@ -2015,7 +2029,8 @@ async function _doUpload() {
       const priority = calcPriority(dobStr, effDateStr, currDurYr, enrollmentType);
 
       // Normalize plan type and look up the correct commission rate schedule
-      const planTypeVal    = mapped(row, 'PlanType') || null;
+      // No plan column: the plan chosen for the whole file.
+      const planTypeVal    = state.mappings['PlanType'] ? (mapped(row, 'PlanType') || null) : filePlan;
       const plan           = bvpNormalizePlan(planTypeVal);
       const curr_pcts    = buildRateArray(carrier, stateCode, plan, enrollmentType);
       const ren_pcts     = curr_pcts.slice(); // same inputs → same schedule
@@ -2039,6 +2054,7 @@ async function _doUpload() {
         email:           mapped(row, 'Email')       || null,
         phone:           mapped(row, 'Phone')       || null,
         plan_type:       planTypeVal,
+        policy_number:   rawOf('PolicyNumber') || null,
         company:         carrier,
         issued_state:    stateCode,
         eff_date:        effDateStr,               // full date: duration and payment dates are worked out live from it
@@ -2063,7 +2079,21 @@ async function _doUpload() {
     // new ones added, and same-carrier clients not in this file are flagged.
     const mappedKeys = Object.keys(state.mappings).filter(k => state.mappings[k]);
     const result = await bvpMergeBook(bvpSession.user.id, bvpSession.user.email || null,
-      state.fileName || 'Upload', policies, mappedKeys, fileCarriers, m => showParsing(true, m));
+      state.fileName || 'Upload', policies, mappedKeys, fileCarriers, m => showParsing(true, m),
+      async plan => {
+        showParsing(false);
+        const ok = window.confirm(
+          `This file would add ${plan.added.toLocaleString()} new clients, but ${plan.missing.toLocaleString()} clients you already have with the same carrier${plan.missing === 1 ? '' : 's'} don't match anyone in it.\n\n` +
+          `That usually means we couldn't recognize clients you've already uploaded, and you'd end up with duplicates. ` +
+          `A Policy Number or name columns help us match them.\n\nAdd them as new clients anyway?`);
+        if (ok) showParsing(true, 'Saving…');
+        return ok;
+      });
+    if (result.cancelled) {
+      showValidation('warning', 'Nothing was saved', ['The upload was stopped so you don\'t get duplicate clients. Check that this file has the same carrier and dates as before, or add a Policy Number or name column, then try again.']);
+      btnAnalyze.disabled = false;
+      return;
+    }
 
     // What the Clients page flags across the whole book now.
     showParsing(true, 'Checking your book…');
@@ -2117,7 +2147,7 @@ const TYPE_TEXT = {
     sub: "We'll value your book, sort your clients by who to contact first, and build your outreach schedule.",
     need: `<p>Export your clients from your carrier portal or CRM as an Excel or CSV file, one row per client. Column names don't have to match ours: you'll match them after you choose your file.</p>
       <p><span class="need-label">Required:</span> date of birth, issued state, effective date, current premium, commissionable premium, and carrier (or choose one carrier for the whole file).</p>
-      <p><span class="need-label">Helpful:</span> first and last name, email, phone, plan type, payment mode and enrollment type.</p>
+      <p><span class="need-label">Helpful:</span> policy number, first and last name, email, phone, plan type, payment mode and enrollment type. A policy number (or names) lets us recognize clients you've already uploaded most reliably.</p>
       <p>Upload one file per carrier or one file with all of them, as often as you like. Clients you already have are updated, new ones are added, and nothing is deleted. Changes you've made on the Clients page are kept.</p>
       <p><a href="#" onclick="downloadTemplate('book'); return false;">Download a blank template (CSV)</a></p>`,
     drop: "Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.",
@@ -2168,6 +2198,7 @@ function setUploadType(type, { fromUrl = false } = {}) {
   document.getElementById('btn-analyze-label').textContent = t.button;
   document.getElementById('sample-row').style.display = type === 'book' && !hasBook ? '' : 'none';
   document.getElementById('mode-box').style.display = type === 'book' ? '' : 'none';
+  if (type !== 'book') document.getElementById('plan-box').style.display = 'none';
   document.getElementById('source-box').classList.toggle('visible', type === 'leads');
   document.getElementById('required-legend').style.display = type === 'book' ? '' : 'none';
   if (type === 'leads') document.getElementById('carrier-mapping-section').classList.remove('visible');
@@ -2202,7 +2233,7 @@ document.querySelectorAll('.type-card').forEach(c => c.addEventListener('click',
 function downloadTemplate(type) {
   const cols = type === 'leads'
     ? ['First Name', 'Last Name', 'Phone', 'Email', 'State', 'Date of Birth', 'Age', 'Interested Plan', 'Est. Monthly Premium', 'Source', 'Next Follow-up', 'Notes']
-    : ['First Name', 'Last Name', 'Date of Birth', 'Carrier', 'Issued State', 'Effective Date', 'Current Premium', 'Commissionable Premium', 'Plan Type', 'Payment Mode', 'Enrollment Type', 'Email', 'Phone'];
+    : ['Policy Number', 'First Name', 'Last Name', 'Date of Birth', 'Carrier', 'Issued State', 'Effective Date', 'Current Premium', 'Commissionable Premium', 'Plan Type', 'Payment Mode', 'Enrollment Type', 'Email', 'Phone'];
   const blob = new Blob([cols.join(',') + '\r\n'], { type: 'text/csv' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

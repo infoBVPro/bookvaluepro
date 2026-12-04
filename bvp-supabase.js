@@ -987,7 +987,7 @@ const BVP_UPLOAD_COLUMNS = {
   FirstName: ['first_name'], LastName: ['last_name'], Email: ['email'], Phone: ['phone'],
   PlanType: ['plan_type'], DOB: ['dob', 'attained_age'], EffectiveDte: ['eff_date', 'eff_month', 'duration_yr'],
   IssuedState: ['issued_state'], EnrollmentType: ['enrollment_type'],
-  CurrPremium: ['curr_prem'], CommPremium: ['comm_prem'],
+  CurrPremium: ['curr_prem'], CommPremium: ['comm_prem'], PolicyNumber: ['policy_number'],
 };
 // Which edit group protects a column.
 const _bvpGroupOf = col => Object.keys(BVP_EDIT_GROUPS).find(g => BVP_EDIT_GROUPS[g].includes(col));
@@ -1003,29 +1003,54 @@ function bvpClientKeyLoose(p) {
   return [first, last, dob, n(p.company)].join('|');
 }
 
-// Pairs file rows with existing clients. Returns { pairs: [[fileRow, existing]], added: [fileRow] }.
+// Pairs file rows with existing clients, in passes from most to least certain.
+// Each pass only pairs clients not paired by an earlier pass:
+//   1. carrier + policy number (when both have one)
+//   2. name + birth date + carrier + effective date + state (bvpClientKey)
+//   3. the same, with the effective date compared by MONTH. Clients uploaded
+//      before full dates were stored have the 1st of the month on file
+//      (migration 8), so "2019-01-15" in a new file must still match
+//      "2019-01-01". Also covers files with no names (birth date + carrier +
+//      effective month + state). Must be unique on both sides.
+//   4. name + birth date + carrier (a moved client or a corrected effective
+//      date). Must be unique on both sides.
+// Returns { pairs: [[fileRow, existing]], added: [fileRow], matchedIds: Set }.
+const _bvpNormPolicyNo = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^0+(?=\d)/, '');
+function bvpPolicyNoKey(p) {
+  const n = _bvpNormPolicyNo(p.policy_number);
+  return n ? String(p.company || '').toLowerCase() + '#' + n : null;
+}
+function bvpClientKeyMonth(p) {
+  const n = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+  const dob = p.dob ? String(p.dob).slice(0, 10) : '';
+  if (!dob) return null;
+  const eff = p.eff_date ? String(p.eff_date).slice(0, 7) : '';
+  if (!eff) return null;
+  return [n(p.first_name), n(p.last_name), dob, n(p.company), eff, bvpNormalizeState(p.issued_state) || ''].join('|');
+}
 function bvpMatchClients(fileRows, existing) {
   const used = new Set();
-  const byKey = new Map(), byLoose = new Map();
-  existing.forEach(e => {
-    const k = bvpClientKey(e); if (k) (byKey.get(k) || byKey.set(k, []).get(k)).push(e);
-    const l = bvpClientKeyLoose(e); if (l) (byLoose.get(l) || byLoose.set(l, []).get(l)).push(e);
-  });
-  const fileLoose = new Map();
-  fileRows.forEach(r => { const l = bvpClientKeyLoose(r); if (l) fileLoose.set(l, (fileLoose.get(l) || 0) + 1); });
-  const pairs = [], added = [], second = [];
-  fileRows.forEach(r => {
-    const k = bvpClientKey(r);
-    const hit = k && (byKey.get(k) || []).find(e => !used.has(e.id));
-    if (hit) { used.add(hit.id); pairs.push([r, hit]); } else second.push(r);
-  });
-  second.forEach(r => {
-    const l = bvpClientKeyLoose(r);
-    const cands = l ? (byLoose.get(l) || []).filter(e => !used.has(e.id)) : [];
-    if (cands.length === 1 && fileLoose.get(l) === 1) { used.add(cands[0].id); pairs.push([r, cands[0]]); }
-    else added.push(r);
-  });
-  return { pairs, added, matchedIds: used };
+  const pairs = [];
+  let left = fileRows.slice();
+  const pass = (keyFn, unique) => {
+    const ex = new Map();
+    existing.forEach(e => { if (used.has(e.id)) return; const k = keyFn(e); if (k) (ex.get(k) || ex.set(k, []).get(k)).push(e); });
+    const fileCount = new Map();
+    if (unique) left.forEach(r => { const k = keyFn(r); if (k) fileCount.set(k, (fileCount.get(k) || 0) + 1); });
+    const rest = [];
+    left.forEach(r => {
+      const k = keyFn(r);
+      const cands = k ? (ex.get(k) || []).filter(e => !used.has(e.id)) : [];
+      const ok = cands.length && (!unique || (cands.length === 1 && fileCount.get(k) === 1));
+      if (ok) { used.add(cands[0].id); pairs.push([r, cands[0]]); } else rest.push(r);
+    });
+    left = rest;
+  };
+  pass(bvpPolicyNoKey, false);
+  pass(bvpClientKey, false);
+  pass(bvpClientKeyMonth, true);
+  pass(bvpClientKeyLoose, true);
+  return { pairs, added: left, matchedIds: used };
 }
 
 // The changes a file row makes to an existing client (only columns the file
@@ -1047,6 +1072,11 @@ function bvpMergeChanges(fileRow, existing, mappedKeys) {
       if (!same(v, existing[col])) changes[col] = v;
     });
   });
+  // No plan column: the plan chosen for the whole file fills in clients who have none.
+  if (!mappedKeys.includes('PlanType') && fileRow.plan_type && !existing.plan_type && !edited.has('plan_type')) {
+    changes.plan_type = fileRow.plan_type;
+  }
+  // A policy number from the file fills in or corrects the one on file.
   // A new premium from the file gets checked again; the payment mode follows the premium.
   if (('curr_prem' in changes || 'comm_prem' in changes) && !edited.has('premium')) {
     changes.premium_mode = fileRow.premium_mode;
@@ -1082,7 +1112,7 @@ function bvpMergeChanges(fileRow, existing, mappedKeys) {
 // by the Upload page; `mappedKeys` are the upload fields the file has a column
 // for; `fileCarriers` are the carriers (internal names) the file covers.
 // Returns { bookId, added, updated, unchanged, reactivated, missing, missingByCarrier, failed }.
-async function bvpMergeBook(agentId, agentEmail, fileName, fileRows, mappedKeys, fileCarriers, onProgress = null) {
+async function bvpMergeBook(agentId, agentEmail, fileName, fileRows, mappedKeys, fileCarriers, onProgress = null, confirmPlan = null) {
   const now = new Date().toISOString();
   const out = { bookId: null, added: 0, updated: 0, unchanged: 0, reactivated: 0, missing: 0, missingByCarrier: {}, failed: 0 };
   const say = m => { if (onProgress) onProgress(m); };
@@ -1103,6 +1133,16 @@ async function bvpMergeBook(agentId, agentEmail, fileName, fileRows, mappedKeys,
   say('Matching your clients…');
   const existing = await _bvpFetchAllRows(opts => bvp.from('policies').select('*', opts).eq('book_id', book.id));
   const { pairs, added, matchedIds } = bvpMatchClients(fileRows, existing);
+
+  // Safety check before anything is saved: lots of "new" clients while a
+  // similar number of same-carrier clients go unmatched usually means we
+  // couldn't recognize the existing clients (e.g. different dates or names).
+  const carriersInFile = new Set(fileCarriers || []);
+  const wouldMiss = existing.filter(e => !matchedIds.has(e.id) && e.status !== 'lapsed' && carriersInFile.has(e.company)).length;
+  if (confirmPlan && added.length >= 10 && wouldMiss >= added.length * 0.5) {
+    const go = await confirmPlan({ added: added.length, matched: pairs.length, missing: wouldMiss });
+    if (!go) { out.cancelled = true; return out; }
+  }
 
   // 3. Matched clients: update what changed, mark them seen.
   say('Updating clients you already have…');
