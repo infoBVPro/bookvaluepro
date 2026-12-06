@@ -1132,17 +1132,17 @@ const ANY_FIELDS = [...BOOK_REQUIRED, ...BOOK_OPTIONAL, ...LEAD_FIELDS.filter(f 
 
 // Common header aliases for auto-detection
 const ALIASES = {
-  DOB:          ['dob','date of birth','birthdate','birth date','birth_date','dateofbirth'],
-  Company:      ['company','carrier','insurer','insurance company','ins company'],
-  IssuedState:  ['issuedstate','issued state','state','st','issued_state','resident state','home state'],
-  EffectiveDte: ['effectivedte','effective date','eff date','effdate','effective_date','start date','policy date'],
-  CommPremium:  ['commissionable premium','commissionablepremium','comm premium','comm_premium','commissionable','comp premium'],
-  CurrPremium:  ['current premium','currentpremium','curr premium','current_premium','monthly premium','premium','estimated premium','est premium','est monthly premium','est. monthly premium','estimated monthly premium','quoted premium'],
+  DOB:          ['dob','date of birth','birthdate','birth date','birth_date','dateofbirth','birth dt','insured dob','date of birth (insured)','member dob','client dob','d.o.b.','d o b'],
+  Company:      ['company','carrier','insurer','insurance company','ins company','carrier name','company name','insurance carrier','writing company'],
+  IssuedState:  ['issuedstate','issued state','state','st','issued_state','resident state','home state','issue state','policy state','state of issue','issue st','issuing state','insured state','member state'],
+  EffectiveDte: ['effectivedte','effective date','eff date','effdate','effective_date','start date','policy date','issue date','policy effective date','eff dt','effective dt','coverage start','coverage effective date','policy issue date','plan effective date','effective'],
+  CommPremium:  ['commissionable premium','commissionablepremium','comm premium','comm_premium','commissionable','comp premium','commissionable prem','comm prem','commission premium','commissionable premium amount','annual commissionable premium','commissionable annual premium','annualized commissionable premium'],
+  CurrPremium:  ['current premium','currentpremium','curr premium','current_premium','monthly premium','premium','estimated premium','est premium','est monthly premium','est. monthly premium','estimated monthly premium','quoted premium','modal premium','billed premium','premium amount','current modal premium','modal prem','premium (modal)','annual premium','annualized premium','yearly premium','quarterly premium','semi-annual premium','semiannual premium'],
   FirstName:    ['first name','firstname','first_name','fname','first','given name','insured first name','client first name'],
   LastName:     ['last name','lastname','last_name','lname','last','surname','family name','insured last name','client last name'],
   Email:        ['email','email address','e-mail'],
   Phone:        ['phone','phone number','phonenumber','phone_number','telephone'],
-  PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter','interested plan','plan interest','plan interested'],
+  PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter','interested plan','plan interest','plan interested','plan code','plan name','product','plan letter code'],
   Age:          ['age','current age','attained age'],
   PolicyNumber: ['policy number','policynumber','policy #','policy no','policy no.','policy num','policy id','certificate number','certificate #','cert number','cert #','cert no','contract number','contract #','member id','policy'],
   Source:       ['source','lead source','leadsource','where from','referral source','origin'],
@@ -1225,6 +1225,7 @@ fileInput.addEventListener('change', e => {
 
 // ── FILE HANDLING ─────────────────────────────────────────────────────
 function handleFile(file) {
+  _modePresetFor = null;
   state.file = file;
   state.fileName = file.name;
   state.sheetNote = '';
@@ -1618,14 +1619,35 @@ function updateRowStatus(key) {
 // ── VALIDATION ────────────────────────────────────────────────────────
 // The payment-mode question: for every row when the file has no Payment Mode
 // column, or for rows where that column is blank or unreadable.
+// The premium column's own name often says how it's paid ("Annual Premium").
+// Preset the choice from it, once per matched column, and say why.
+function modeFromHeader(h) {
+  const t = String(h || '').toLowerCase();
+  if (/semi|half/.test(t)) return 'semiannual';
+  if (/annual|yearly|per year|\byr\b/.test(t)) return 'annual';
+  if (/quarter|qtr/.test(t)) return 'quarterly';
+  if (/month/.test(t)) return 'monthly';
+  return null;
+}
+let _modePresetFor = null;
 function updateModeBox() {
+  const premCol = state.mappings['CurrPremium'] || '';
+  const guess = modeFromHeader(premCol);
+  if (premCol && premCol !== _modePresetFor) {
+    _modePresetFor = premCol;
+    if (guess) {
+      const r = document.querySelector(`input[name="file-prem-mode"][value="${guess}"]`);
+      if (r) r.checked = true;
+    }
+  }
   const hasCol = !!state.mappings['PremiumMode'];
   document.getElementById('mode-q').textContent = hasCol
     ? 'When a row has no payment mode, its premium is:'
     : 'The premiums in this file are:';
   document.getElementById('mode-hint').textContent = (hasCol
     ? `Each row's own payment mode (from "${state.mappings['PremiumMode']}") is used when it has one. `
-    : '') + 'BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.';
+    : '') + (guess && guess !== 'monthly' && !hasCol ? `We picked ${BVP_PREMIUM_MODES[guess].label.toLowerCase()} because your premium column is called "${premCol}". ` : '')
+    + 'BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.';
 }
 
 async function validateAndUpdate() {

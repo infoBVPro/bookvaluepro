@@ -1062,8 +1062,12 @@ function bvpMergeChanges(fileRow, existing, mappedKeys) {
   const same = (a, b) => (typeof a === 'number' || typeof b === 'number')
     ? Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005
     : String(a ?? '') === String(b ?? '');
+  // Worked-out columns (age, effective month, duration) follow their source
+  // column: they're only updated when the birth date / effective date changes,
+  // never counted as a change on their own.
+  const DERIVED = { attained_age: 'dob', eff_month: 'eff_date', duration_yr: 'eff_date' };
   mappedKeys.forEach(key => {
-    (BVP_UPLOAD_COLUMNS[key] || []).forEach(col => {
+    (BVP_UPLOAD_COLUMNS[key] || []).filter(col => !DERIVED[col]).forEach(col => {
       if (edited.has(_bvpGroupOf(col))) return;
       let v = fileRow[col];
       if ((col === 'curr_prem' || col === 'comm_prem') && !(Number(v) > 0)) return; // missing premium: keep what's on file
@@ -1072,6 +1076,7 @@ function bvpMergeChanges(fileRow, existing, mappedKeys) {
       if (!same(v, existing[col])) changes[col] = v;
     });
   });
+  Object.keys(DERIVED).forEach(col => { if (DERIVED[col] in changes && fileRow[col] != null) changes[col] = fileRow[col]; });
   // No plan column: the plan chosen for the whole file fills in clients who have none.
   if (!mappedKeys.includes('PlanType') && fileRow.plan_type && !existing.plan_type && !edited.has('plan_type')) {
     changes.plan_type = fileRow.plan_type;
