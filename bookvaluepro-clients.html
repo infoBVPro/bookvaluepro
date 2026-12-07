@@ -1584,7 +1584,7 @@ async function runRemoveAll() {
   }
 }
 
-const PLAN_CHOICES = ['A', 'F', 'G', 'HD F', 'HD G', 'N'];
+const PLAN_CHOICES = BVP_PLAN_CHOICES;
 const ENROLL_CHOICES = ['OpenEnrollment', 'Underwritten', 'StateGuaranteedIssue', 'FederalGuaranteedIssue', 'Disabled'];
 
 function renderPanel() {
@@ -1595,7 +1595,8 @@ function renderPanel() {
   document.getElementById('panel-subtitle').textContent = `Policy #${String(c.policy_idx).padStart(4,'0')} · ${c.company ? bvpCarrierDisplay(c.company) : ''} · ${c.issued_state || ''}`;
 
   const saveMsg = `<div class="save-msg" id="save-msg"></div>`;
-  const planKey = bvpPlanKey(c.plan_type);
+  const planKey = bvpPlanCanon(c.plan_type);
+  const rateKey = bvpPlanKey(c.plan_type);
   const premMode = c.premium_mode || 'monthly';
 
   const editNote = editMode ? `<div class="field-note" style="margin:0 0 12px;">Changes you make here are kept when you upload your files again.</div>` : '';
@@ -1687,7 +1688,8 @@ function renderPanel() {
                 ${planKey ? '' : `<option value="${e(c.plan_type)}" selected>${c.plan_type ? e(c.plan_type) + ' (valued as G)' : '— Not set (valued as G) —'}</option>`}
                 ${PLAN_CHOICES.map(k => `<option value="Plan ${k}" ${planKey === k ? 'selected' : ''}>Plan ${k}</option>`).join('')}
               </select>`
-            : `<div class="field-value">${c.plan_type ? `<span class="carrier-tag">${e(c.plan_type)}</span>` : '—'}</div>`}
+            : `<div class="field-value">${c.plan_type ? `<span class="carrier-tag">${e(c.plan_type)}</span>` : '—'}</div>
+               ${planKey && rateKey && planKey !== rateKey ? `<div class="field-note">Valued with Plan ${rateKey} commission rates.</div>` : ''}`}
         </div>
         <div class="field-group${flagCls(flags, 'enrollment_type')}">
           <div class="field-label">Enrollment Type</div>
@@ -1931,7 +1933,7 @@ async function saveClient() {
   };
   // Fields the agent changed here are kept when they upload again (2026-12-04).
   // The plan menu shows "Plan N" for a stored "N": same plan, so keep the stored text.
-  if (updates.plan_type && bvpPlanKey(updates.plan_type) && bvpPlanKey(updates.plan_type) === bvpPlanKey(activeClient.plan_type)) {
+  if (updates.plan_type && bvpPlanCanon(updates.plan_type) && bvpPlanCanon(updates.plan_type) === bvpPlanCanon(activeClient.plan_type)) {
     updates.plan_type = activeClient.plan_type;
   }
   const edited = new Set(Array.isArray(activeClient.edited_fields) ? activeClient.edited_fields : []);

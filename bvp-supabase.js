@@ -76,13 +76,20 @@ function bvpEnrollDisplay(key) {
   return BVP_ENROLL_DISPLAY[key] || key;
 }
 
-// Maps a policy's plan_type string to the commission_rates plan key.
-// Keys match the plans table: 'A', 'F', 'G', 'HD F', 'HD G', 'N'.
-// bvpPlanKey returns null when the plan is missing or isn't one of those
-// (the Clients page flags it); bvpNormalizePlan falls back to 'G' for the math.
-// Understands "Plan G", "G", "PLAN-G", "High Deductible Plan G", "HDG", "HD-G",
-// "Medicare Supplement Plan N", "G - High Deductible".
-function bvpPlanKey(planType) {
+// Medicare Supplement plans.
+//   bvpPlanCanon(planType) → the plan as written in a standard way: 'A' … 'N',
+//     'HD F' or 'HD G'; null when it isn't a standardized plan (or is missing).
+//     Understands "Plan G", "G", "PLAN-G", "High Deductible Plan G", "HDG",
+//     "HD-G", "Medicare Supplement Plan N", "G - High Deductible".
+//   bvpPlanKey(planType) → the commission_rates plan whose rates value it:
+//     'A', 'F', 'G', 'HD F', 'HD G' or 'N'. Plans with no rates of their own use
+//     the nearest one (Josh, 2026-12-07): B → A, C → F, D → G, every other → G.
+//     null when it isn't a standardized plan.
+//   bvpNormalizePlan(planType) → bvpPlanKey, or 'G' for the math.
+const BVP_RATE_PLANS = ['A', 'F', 'G', 'HD F', 'HD G', 'N'];
+const BVP_PLAN_RATE_FALLBACK = { B: 'A', C: 'F', D: 'G' }; // any other letter → G
+const BVP_PLAN_CHOICES = ['A', 'B', 'C', 'D', 'F', 'HD F', 'G', 'HD G', 'K', 'L', 'M', 'N'];
+function bvpPlanCanon(planType) {
   if (!planType) return null;
   let s = String(planType).toUpperCase()
     .replace(/MEDICARE\s+SUPPLEMENT|MED\s*SUPP?\b|\bPLAN\b/g, ' ')
@@ -96,7 +103,12 @@ function bvpPlanKey(planType) {
   if (letters.length !== 1) return null;
   const L = letters[0];
   if (hd) return (L === 'F' || L === 'G') ? 'HD ' + L : null;
-  return ['A', 'F', 'G', 'N'].includes(L) ? L : null;
+  return L;
+}
+function bvpPlanKey(planType) {
+  const c = bvpPlanCanon(planType);
+  if (!c) return null;
+  return BVP_RATE_PLANS.includes(c) ? c : (BVP_PLAN_RATE_FALLBACK[c] || 'G');
 }
 function bvpNormalizePlan(planType) {
   return bvpPlanKey(planType) || 'G';
@@ -1328,7 +1340,7 @@ function bvpClientIssues(p, today = new Date()) {
       check.push({ field: 'premium', text: `Payment mode "${raw.premium_mode}" wasn't recognized, so the premium was read as ${(BVP_PREMIUM_MODES[p.premium_mode] || BVP_PREMIUM_MODES.monthly).label.toLowerCase()}. Check it, or confirm it's right.` });
     }
   }
-  if (!bvpPlanKey(p.plan_type)) check.push({ field: 'plan_type', text: p.plan_type ? `Plan "${p.plan_type}" isn't one the site values (A, F, G, HD F, HD G, N), so it's valued as Plan G` : 'Plan type is missing, so it\'s valued as Plan G' });
+  if (!bvpPlanCanon(p.plan_type)) check.push({ field: 'plan_type', text: p.plan_type ? `"${p.plan_type}" isn't a standard Medicare Supplement plan (A–N), so it's valued as Plan G` : 'Plan type is missing, so it\'s valued as Plan G' });
   if (raw.enrollment_type) check.push({ field: 'enrollment_type', text: `Enrollment type "${raw.enrollment_type}" wasn't recognized, so it's set to Open Enrollment` });
   if (p.eff_date) {
     const ahead = new Date(today); ahead.setMonth(ahead.getMonth() + 18);
