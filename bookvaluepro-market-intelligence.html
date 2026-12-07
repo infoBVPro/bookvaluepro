@@ -694,14 +694,17 @@ function numFigs(d, rows, single) {
   return out;
 }
 // Year-over-year change line for one figure. Increases show as +1,234 · +1.2%, decreases in
-// parentheses as (1,234) · (1.2%); a rate shows the change in percentage points.
-function deltaHTML(cur, prev, rate, vs) {
+// parentheses as (1,234) · (1.2%); a rate shows the change in percentage points and last
+// year's rate: +0.4 pts from 33.7% in Nov 2025.
+function deltaHTML(cur, prev, rate, label) {
   const r1 = x => Math.round(x * 10) / 10;
-  let diff, text;
+  let diff, text, vs = label ? `vs ${label}` : 'vs prior year';
   if (rate) {
     diff = r1(r1(cur) - r1(prev));
     const a = Math.abs(diff).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const was = r1(prev).toLocaleString('en-US', { maximumFractionDigits: 1 }) + '%';
     text = diff > 0 ? `+${a} pts` : diff < 0 ? `(${a}) pts` : 'No change';
+    vs = `from ${was} ${label ? `in ${label}` : 'last year'}`;
   } else {
     diff = Math.round(cur - prev);
     const a = Math.abs(diff).toLocaleString('en-US');
@@ -784,10 +787,9 @@ function lookupHTML(it) {
       const a = numFigs(d, curRows, !!sel.county), b = numFigs(prior, pRows, !!sel.county);
       const bByName = {};
       Object.keys(b).forEach(c => { bByName[c.toLowerCase()] = b[c]; });
-      const vs = prior.label ? `vs ${prior.label}` : 'vs prior year';
       show.forEach(k => {
         const c = d.columns[k], pv = bByName[c.toLowerCase()];
-        if (typeof a[c] === 'number' && typeof pv === 'number') deltas[k] = deltaHTML(a[c], pv, LOOKUP_RATE.test(c), vs);
+        if (typeof a[c] === 'number' && typeof pv === 'number') deltas[k] = deltaHTML(a[c], pv, LOOKUP_RATE.test(c), prior.label || '');
       });
     }
   }
