@@ -1660,10 +1660,7 @@ function renderPanel() {
           <div class="field-label">Carrier</div>
           <div class="field-value">${c.company ? e(bvpCarrierDisplay(c.company)) : '—'}</div>
         </div>
-        ${c.policy_number ? `<div class="field-group">
-          <div class="field-label">Carrier Policy #</div>
-          <div class="field-value mono">${e(c.policy_number)}</div>
-        </div>` : ''}
+
         <div class="field-group${flagCls(flags, 'issued_state')}">
           <div class="field-label">State</div>
           ${editMode

@@ -1096,14 +1096,12 @@ const BOOK_REQUIRED = [
 ];
 const BOOK_OPTIONAL = [
   { key: 'Company',        label: 'Carrier',         required: false, blank: '— none: choose one below —' },
-  { key: 'PolicyNumber',   label: 'Policy Number',   required: false },
   { key: 'FirstName',      label: 'First Name',      required: false },
   { key: 'LastName',       label: 'Last Name',       required: false },
   { key: 'Email',          label: 'Email',           required: false },
   { key: 'Phone',          label: 'Phone',           required: false },
   { key: 'PlanType',       label: 'Plan Type',       required: false },
   { key: 'PremiumMode',    label: 'Payment Mode',    required: false },
-  { key: 'EnrollmentType', label: 'Enrollment Type', required: false },
 ];
 // Leads: no single column is required; each lead needs a name, phone or email.
 const LEAD_FIELDS = [
@@ -1144,12 +1142,10 @@ const ALIASES = {
   Phone:        ['phone','phone number','phonenumber','phone_number','telephone'],
   PlanType:     ['plan type','plantype','plan_type','plan','med supp plan','medsupplan','policy plan','plan letter','interested plan','plan interest','plan interested','plan code','plan name','product','plan letter code'],
   Age:          ['age','current age','attained age'],
-  PolicyNumber: ['policy number','policynumber','policy #','policy no','policy no.','policy num','policy id','certificate number','certificate #','cert number','cert #','cert no','contract number','contract #','member id','policy'],
   Source:       ['source','lead source','leadsource','where from','referral source','origin'],
   NextFollowUp: ['next follow up','next follow-up','nextfollowup','follow up','follow-up','follow up date','followup','next contact','callback date'],
   Notes:        ['notes','note','comments','comment','remarks'],
   PremiumMode:  ['payment mode','paymentmode','pay mode','paymode','mode','billing mode','billingmode','premium mode','prem mode','frequency','billing frequency','payment frequency','pay frequency','modal','mode of payment','bill mode'],
-  EnrollmentType: ['enrollment type','enrollmenttype','enrollment','enroll type','underwriting type','uw type','issue type','application type','app type','enrollment method','underwriting class'],
 };
 
 // ── CARRIERS (loaded from the Supabase `carriers` table via bvp-supabase.js) ──
@@ -2033,7 +2029,9 @@ async function _doUpload() {
       const rawState   = mapped(row, 'IssuedState');
       // "Texas", "tx", "TX " → "TX". Anything that isn't a state is kept as
       // written (so the agent can see it) and reported after the upload.
-      const stateCode  = bvpNormalizeState(rawState) || (rawState ? String(rawState).trim().toUpperCase() : null);
+      // An unrecognized state is saved blank (the column takes a 2-letter code);
+      // what the file said is kept in upload_issues and shown on the Clients page.
+      const stateCode  = bvpNormalizeState(rawState) || null;
       if (!bvpNormalizeState(rawState)) { badStates.push({ row: i + 1, value: rawState == null ? '' : String(rawState).trim() }); if (rawOf('IssuedState')) issues.issued_state = rawOf('IssuedState'); }
 
       const dobStr     = parseDate(mapped(row, 'DOB'), 'dob');
@@ -2042,10 +2040,10 @@ async function _doUpload() {
       if (!effDateStr && rawOf('EffectiveDte')) issues.eff_date = rawOf('EffectiveDte');
       const currDurYr  = durationYr(effDateStr);
 
-      // Enrollment type of the current policy (optional column; Open Enrollment when blank).
-      const rawEnroll      = rawOf('EnrollmentType');
-      const enrollmentType = bvpEnrollmentTypeOf(rawEnroll) || 'OpenEnrollment';
-      if (rawEnroll && !bvpEnrollmentTypeOf(rawEnroll)) issues.enrollment_type = rawEnroll;
+      // Every uploaded client starts as Open Enrollment. Enrollment type isn't read
+      // from files (too many ways to write it, Josh 2026-12-07); the agent sets
+      // GI / Disabled clients on the Clients page.
+      const enrollmentType = 'OpenEnrollment';
 
       // Priority calculated from business rules — not an input field
       const priority = calcPriority(dobStr, effDateStr, currDurYr, enrollmentType);
@@ -2076,7 +2074,6 @@ async function _doUpload() {
         email:           mapped(row, 'Email')       || null,
         phone:           mapped(row, 'Phone')       || null,
         plan_type:       planTypeVal,
-        policy_number:   rawOf('PolicyNumber') || null,
         company:         carrier,
         issued_state:    stateCode,
         eff_date:        effDateStr,               // full date: duration and payment dates are worked out live from it
@@ -2107,12 +2104,12 @@ async function _doUpload() {
         const ok = window.confirm(
           `This file would add ${plan.added.toLocaleString()} new clients, but ${plan.missing.toLocaleString()} clients you already have with the same carrier${plan.missing === 1 ? '' : 's'} don't match anyone in it.\n\n` +
           `That usually means we couldn't recognize clients you've already uploaded, and you'd end up with duplicates. ` +
-          `A Policy Number or name columns help us match them.\n\nAdd them as new clients anyway?`);
+          `Name columns help us match them.\n\nAdd them as new clients anyway?`);
         if (ok) showParsing(true, 'Saving…');
         return ok;
       });
     if (result.cancelled) {
-      showValidation('warning', 'Nothing was saved', ['The upload was stopped so you don\'t get duplicate clients. Check that this file has the same carrier and dates as before, or add a Policy Number or name column, then try again.']);
+      showValidation('warning', 'Nothing was saved', ['The upload was stopped so you don\'t get duplicate clients. Check that this file has the same carrier and dates as before, or add first and last name columns, then try again.']);
       btnAnalyze.disabled = false;
       return;
     }
@@ -2130,7 +2127,10 @@ async function _doUpload() {
     if (result.updated) notes.push(`${n(result.updated, 'client', 'clients')} updated with changes from this file.`);
     if (result.unchanged) notes.push(`${n(result.unchanged, 'client was', 'clients were')} already up to date.`);
     if (result.reactivated) notes.push(`${n(result.reactivated, 'client', 'clients')} you'd marked lapsed ${result.reactivated === 1 ? 'is' : 'are'} in this file, so ${result.reactivated === 1 ? "it's" : "they're"} active again.`);
-    if (result.failed) notes.push(`⚠ ${n(result.failed, 'client', 'clients')} couldn't be saved. Upload the file again: clients already saved won't be added twice.`);
+    if (result.failed) {
+      const who = (result.failedRows || []).slice(0, 5).map(f => `${f.name}: ${f.reason}`).join('; ');
+      notes.push(`⚠ ${n(result.failed, 'client', 'clients')} couldn't be saved${who ? ` (${who}${result.failed > 5 ? '; …' : ''})` : ''}. Everyone else was saved. Uploading the file again won't add anyone twice.`);
+    }
     if (result.missing) {
       const names = Object.keys(result.missingByCarrier).map(c => bvpCarrierDisplay(c)).join(', ');
       notes.push({ html: `${bvpEsc(n(result.missing, `${names} client you have wasn't`, `${names} clients you have weren't`))} in this file. <a href="bookvaluepro-clients.html?view=missing" class="review-link">Review them</a>` });
@@ -2169,7 +2169,7 @@ const TYPE_TEXT = {
     sub: "We'll value your book, sort your clients by who to contact first, and build your outreach schedule.",
     need: `<p>Export your clients from your carrier portal or CRM as an Excel or CSV file, one row per client. Column names don't have to match ours: you'll match them after you choose your file.</p>
       <p><span class="need-label">Required:</span> date of birth, issued state, effective date, current premium, commissionable premium, and carrier (or choose one carrier for the whole file).</p>
-      <p><span class="need-label">Helpful:</span> policy number, first and last name, email, phone, plan type, payment mode and enrollment type. A policy number (or names) lets us recognize clients you've already uploaded most reliably.</p>
+      <p><span class="need-label">Helpful:</span> first and last name, email, phone, plan type and payment mode. Names help us recognize clients you've already uploaded. Leave out policy and member numbers: BookValuePro doesn't store them.</p>
       <p>Upload one file per carrier or one file with all of them, as often as you like. Clients you already have are updated, new ones are added, and nothing is deleted. Changes you've made on the Clients page are kept.</p>
       <p><a href="#" onclick="downloadTemplate('book'); return false;">Download a blank template (CSV)</a></p>`,
     drop: "Your file is read in your browser, then your clients are saved to your private account over an encrypted connection. Only you can see them, plus your agency's owner and admins if you're on a team.",
@@ -2255,7 +2255,7 @@ document.querySelectorAll('.type-card').forEach(c => c.addEventListener('click',
 function downloadTemplate(type) {
   const cols = type === 'leads'
     ? ['First Name', 'Last Name', 'Phone', 'Email', 'State', 'Date of Birth', 'Age', 'Interested Plan', 'Est. Monthly Premium', 'Source', 'Next Follow-up', 'Notes']
-    : ['Policy Number', 'First Name', 'Last Name', 'Date of Birth', 'Carrier', 'Issued State', 'Effective Date', 'Current Premium', 'Commissionable Premium', 'Plan Type', 'Payment Mode', 'Enrollment Type', 'Email', 'Phone'];
+    : ['First Name', 'Last Name', 'Date of Birth', 'Carrier', 'Issued State', 'Effective Date', 'Current Premium', 'Commissionable Premium', 'Plan Type', 'Payment Mode', 'Email', 'Phone'];
   const blob = new Blob([cols.join(',') + '\r\n'], { type: 'text/csv' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
