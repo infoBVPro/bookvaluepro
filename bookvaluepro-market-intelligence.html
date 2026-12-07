@@ -158,6 +158,12 @@ body { font-family: var(--sans); color: var(--text); background: var(--light-bg)
 .mi-stat-label { font-size: 12px; color: var(--text-muted); font-weight: 500; }
 .mi-stat-value { font-size: 24px; font-weight: 600; color: var(--deep); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .mi-stat-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+/* year-over-year change under each figure: increases plain, decreases in (parentheses) */
+.mi-stat-delta { font-size: 12.5px; font-weight: 600; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.mi-stat-delta.up { color: var(--accept); }
+.mi-stat-delta.down { color: var(--decline); }
+.mi-stat-delta.flat { color: var(--text-muted); }
+.mi-stat-delta .vs { font-weight: 400; color: var(--text-muted); }
 .mi-lookup .mi-table-wrap { max-height: 380px; overflow: auto; }
 .mi-lookup .mi-table th { position: sticky; top: 0; }
 .mi-table tr.pick td { cursor: pointer; }
@@ -196,6 +202,8 @@ body { font-family: var(--sans); color: var(--text); background: var(--light-bg)
 .mi-opt { font-weight: 400; color: var(--text-muted); }
 .mi-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
 .mi-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); padding-bottom: 10px; }
+.mi-check[hidden] { display: none; }
+.mi-subhead { font-size: 12.5px; font-weight: 600; color: var(--deep); margin-top: 8px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .mi-seg { display: flex; border: 1.5px solid var(--border); border-radius: 9px; overflow: hidden; }
 .mi-seg button { flex: 1; padding: 8px 6px; border: none; background: var(--light-bg); font: 500 13px var(--sans); color: var(--text-muted); cursor: pointer; }
 .mi-seg button + button { border-left: 1.5px solid var(--border); }
@@ -404,6 +412,23 @@ body { padding-left: 64px; }
         <div class="mi-hint">The CMS State/County Penetration files, as downloaded: State, County, Eligibles, Enrolled and Penetration columns (FIPS and SSA codes are skipped). They're combined on one card as Medicare Eligibles, MA Enrolled, MA Penetration, PDP Enrolled and PDP Penetration. The first sheet of each file is used. When editing, choose just one file to replace only those figures.</div>
         <div class="mi-hint" id="f-data-status"></div>
         <div id="f-data-preview"></div>
+
+        <div class="mi-subhead">Prior year <span class="mi-opt">(optional: the same CMS files from one year earlier; each figure then shows its year-over-year increase or (decrease))</span></div>
+        <div class="mi-row2">
+          <label class="mi-field">Prior-year MA file
+            <input type="file" id="f-prior-ma" accept=".xlsx,.xls,.csv">
+          </label>
+          <label class="mi-field">Prior-year PDP file
+            <input type="file" id="f-prior-pdp" accept=".xlsx,.xls,.csv">
+          </label>
+        </div>
+        <div class="mi-row2">
+          <label class="mi-field">Compared with <span class="mi-opt">(shown after each change)</span>
+            <input type="text" id="f-prior-label" maxlength="40" placeholder="e.g. Nov 2025">
+          </label>
+          <label class="mi-check" id="f-prior-clear-wrap" hidden><input type="checkbox" id="f-prior-clear"> Remove the prior-year figures</label>
+        </div>
+        <div class="mi-hint" id="f-prior-status"></div>
       </div>
 
       <div class="mi-row2">
@@ -478,6 +503,7 @@ let miType = 'pdf';
 const miOpenNotes = new Set();
 const miLookupSel = {};      // item id -> { state, county } picked on its card
 let miParsedData = null;     // State & county data read from the file chosen in the form
+let miParsedPrior = null;    // prior-year State & county data read from the prior-year files
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const fmtDate = d => d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
@@ -598,7 +624,8 @@ function noteHTML(text) {
 const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
 
 // ── STATE & COUNTY DATA ──
-// Stored in the item's body as JSON: { columns: [value column names], rows: [[state, county, v1, v2, ...]] }.
+// Stored in the item's body as JSON: { columns: [value column names], rows: [[state, county, v1, v2, ...]] },
+// plus, optionally, prior: { columns, rows, label } with the same CMS files from a year earlier.
 const miLookupCache = new Map();
 function lookupData(it) {
   const hit = miLookupCache.get(it.id);
@@ -608,6 +635,8 @@ function lookupData(it) {
   miLookupCache.set(it.id, { src: it.body, data });
   return data;
 }
+// The prior-year data stored with an item's figures, if any.
+const priorOf = d => d && d.prior && Array.isArray(d.prior.columns) && Array.isArray(d.prior.rows) && d.prior.rows.length ? d.prior : null;
 const fmtNum = v => typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : (v === '' || v == null ? '—' : esc(v));
 const toNum = v => {
   if (typeof v === 'number') return v;
@@ -631,6 +660,58 @@ function sumRows(rows, n) {
   rows.forEach(r => { for (let k = 0; k < n; k++) if (typeof r[k + 2] === 'number') { tot[k] += r[k + 2]; any[k] = true; } });
   return tot.map((t, k) => any[k] ? t : '');
 }
+
+// The figures for one county (single) or a group of counties, as numbers keyed by column name,
+// worked out the same way the card shows them: counts are added up; a rate is the county's own
+// figure (as a percent), or for a group Enrolled ÷ Eligibles over the counties that have both.
+// Used to compare this year with the prior year.
+function numFigs(d, rows, single) {
+  const cols = d.columns, out = {};
+  const e = cols.findIndex(c => /eligib/i.test(c));
+  cols.forEach((c, k) => {
+    if (LOOKUP_HIDE.test(c)) return;
+    if (LOOKUP_RATE.test(c)) {
+      if (single) {
+        const v = rows[0] && rows[0][k + 2];
+        if (typeof v !== 'number') return;
+        let mx = -Infinity;
+        d.rows.forEach(r => { if (typeof r[k + 2] === 'number' && r[k + 2] > mx) mx = r[k + 2]; });
+        out[c] = v * (mx <= 1.5 ? 100 : 1);
+      } else {
+        const pre = c.replace(LOOKUP_RATE, '').trim().toLowerCase();
+        const p = cols.findIndex((x, j) => j !== e && /enrol/i.test(x) && x.toLowerCase().startsWith(pre));
+        if (e < 0 || p < 0) return;
+        let num = 0, den = 0;
+        rows.forEach(r => { const ev = r[e + 2], pv = r[p + 2]; if (typeof ev === 'number' && typeof pv === 'number') { num += pv; den += ev; } });
+        if (den > 0) out[c] = num / den * 100;
+      }
+    } else {
+      let s = 0, any = false;
+      rows.forEach(r => { if (typeof r[k + 2] === 'number') { s += r[k + 2]; any = true; } });
+      if (any) out[c] = s;
+    }
+  });
+  return out;
+}
+// Year-over-year change line for one figure. Increases show as +1,234 · +1.2%, decreases in
+// parentheses as (1,234) · (1.2%); a rate shows the change in percentage points.
+function deltaHTML(cur, prev, rate, vs) {
+  const r1 = x => Math.round(x * 10) / 10;
+  let diff, text;
+  if (rate) {
+    diff = r1(r1(cur) - r1(prev));
+    const a = Math.abs(diff).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    text = diff > 0 ? `+${a} pts` : diff < 0 ? `(${a}) pts` : 'No change';
+  } else {
+    diff = Math.round(cur - prev);
+    const a = Math.abs(diff).toLocaleString('en-US');
+    const pc = prev > 0 ? Math.abs(diff / prev * 100).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : null;
+    text = diff > 0 ? `+${a}${pc ? ` · +${pc}%` : ''}` : diff < 0 ? `(${a})${pc ? ` · (${pc}%)` : ''}` : 'No change';
+  }
+  const cls = diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat';
+  return `<div class="mi-stat-delta ${cls}">${text} <span class="vs">${esc(vs)}</span></div>`;
+}
+
 function lookupHTML(it) {
   const d = lookupData(it);
   if (!d || !d.rows.length) return '<span class="mi-hint">No data loaded yet.</span>';
@@ -688,8 +769,30 @@ function lookupHTML(it) {
   const top = sel.county ? figs(inState.find(r => r[1] === sel.county), false) : figs(groupRows, true);
   const where = national ? ''   // National: no line under each figure
     : sel.county ? `${esc(sel.county)}, ${esc(sel.state)}` : `${esc(sel.state)} (${inState.length === 1 ? '1 county' : `all ${inState.length} counties`})`;
-  const stat = (label, value, sub) => `<div class="mi-stat"><div class="mi-stat-label">${esc(label)}</div><div class="mi-stat-value">${value}</div>${sub ? `<div class="mi-stat-sub">${sub}</div>` : ''}</div>`;
-  const stats = show.map((k, i) => stat(d.columns[k], top.cols[i], where)).join('') + ratios.map((x, i) => stat(x.label, top.ratios[i], where)).join('');
+
+  // Year-over-year change, when the prior-year files have been added: the same county, state
+  // or nation in the prior-year data, worked out the same way, matched by figure name.
+  const deltas = {};
+  const prior = priorOf(d);
+  if (prior) {
+    const curRows = sel.county ? [inState.find(r => r[1] === sel.county)] : groupRows;
+    const stKey = String(sel.state).trim().toUpperCase();
+    const pRows = national ? prior.rows
+      : sel.county ? prior.rows.filter(r => lookupKey(r[0], r[1]) === lookupKey(sel.state, sel.county))
+      : prior.rows.filter(r => String(r[0]).trim().toUpperCase() === stKey);
+    if (pRows.length) {
+      const a = numFigs(d, curRows, !!sel.county), b = numFigs(prior, pRows, !!sel.county);
+      const bByName = {};
+      Object.keys(b).forEach(c => { bByName[c.toLowerCase()] = b[c]; });
+      const vs = prior.label ? `vs ${prior.label}` : 'vs prior year';
+      show.forEach(k => {
+        const c = d.columns[k], pv = bByName[c.toLowerCase()];
+        if (typeof a[c] === 'number' && typeof pv === 'number') deltas[k] = deltaHTML(a[c], pv, LOOKUP_RATE.test(c), vs);
+      });
+    }
+  }
+  const stat = (label, value, sub, delta) => `<div class="mi-stat"><div class="mi-stat-label">${esc(label)}</div><div class="mi-stat-value">${value}</div>${sub ? `<div class="mi-stat-sub">${sub}</div>` : ''}${delta || ''}</div>`;
+  const stats = show.map((k, i) => stat(d.columns[k], top.cols[i], where, deltas[k])).join('') + ratios.map((x, i) => stat(x.label, top.ratios[i], where)).join('');
 
   // Table below: every state (National) or every county (a state).
   let table = '';
@@ -780,6 +883,29 @@ function mergeData(list) {
   return { data: { columns: ord.map(j => columns[j]), rows }, unmatched, mismatch };
 }
 
+// Reads the chosen MA/PDP files and combines them. picked: [[label, file]]; cur: the data
+// already saved (current year or prior year) — when only one file is chosen, the other
+// product's figures are kept from it.
+async function combineFiles(picked, cur) {
+  const list = [];
+  for (const [label, f] of picked) {
+    try { list.push({ data: labelData(await readDataFile(f), label), label }); }
+    catch (e) { throw new Error(`${label} file (${f.name}): ${e.message || e}`); }
+  }
+  const notes = [];
+  if (cur && picked.length === 1) {
+    const newLabel = picked[0][0];
+    const other = newLabel === 'MA' ? 'pdp ' : 'ma ';
+    // Keep only the other product's figures; older unlabeled columns (Eligibles, Enrolled, Penetration) are dropped.
+    const keepCols = cur.columns.map((c, k) => k).filter(k => cur.columns[k].toLowerCase().startsWith(other));
+    if (keepCols.length) {
+      list.push({ data: { columns: keepCols.map(k => cur.columns[k]), rows: cur.rows.map(r => [r[0], r[1], ...keepCols.map(k => r[k + 2])]) }, label: 'current data' });
+      notes.push(`Replacing the ${newLabel} figures; the other figures stay as they are.`);
+    }
+  }
+  return { list, notes, ...mergeData(list) };
+}
+
 async function onDataFile() {
   const st = document.getElementById('f-data-status'), pv = document.getElementById('f-data-preview');
   const picked = [['MA', document.getElementById('f-data-ma').files[0]], ['PDP', document.getElementById('f-data-pdp').files[0]]].filter(x => x[1]);
@@ -787,25 +913,9 @@ async function onDataFile() {
   if (!picked.length) { st.textContent = ''; return; }
   st.textContent = 'Reading…';
   try {
-    const list = [];
-    for (const [label, f] of picked) {
-      try { list.push({ data: labelData(await readDataFile(f), label), label }); }
-      catch (e) { throw new Error(`${label} file (${f.name}): ${e.message || e}`); }
-    }
     // Editing with only one file: keep the other product's figures from the current data.
     const cur = miEditing && miEditing.item_type === 'county' ? lookupData(miEditing) : null;
-    const notes = [];
-    if (cur && picked.length === 1) {
-      const newLabel = picked[0][0];
-      const other = newLabel === 'MA' ? 'pdp ' : 'ma ';
-      // Keep only the other product's figures; older unlabeled columns (Eligibles, Enrolled, Penetration) are dropped.
-      const keepCols = cur.columns.map((c, k) => k).filter(k => cur.columns[k].toLowerCase().startsWith(other));
-      if (keepCols.length) {
-        list.push({ data: { columns: keepCols.map(k => cur.columns[k]), rows: cur.rows.map(r => [r[0], r[1], ...keepCols.map(k => r[k + 2])]) }, label: 'current data' });
-        notes.push(`Replacing the ${newLabel} figures; the other figures stay as they are.`);
-      }
-    }
-    const { data: d, unmatched, mismatch } = mergeData(list);
+    const { list, notes, data: d, unmatched, mismatch } = await combineFiles(picked, cur);
     miParsedData = d;
     const states = new Set(d.rows.map(r => r[0])).size;
     let msg = `${notes.join(' ')} ${d.rows.length.toLocaleString()} counties in ${states} states. Figures: ${d.columns.join(', ')}.`;
@@ -820,6 +930,29 @@ async function onDataFile() {
     pv.innerHTML = `<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>State</th><th>County</th>${d.columns.map(c => `<th style="text-align:right">${esc(c)}</th>`).join('')}</tr></thead><tbody>`
       + d.rows.slice(0, 5).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td>${r.slice(2).map(v => `<td class="num">${fmtNum(v)}</td>`).join('')}</tr>`).join('')
       + `</tbody></table></div><div class="mi-hint">First 5 rows shown (penetration appears as a percent on the page).</div>`;
+  } catch (e) { st.textContent = e.message || String(e); }
+}
+
+// Prior-year files: read the same way as the current files and stored with the item as "prior".
+function priorStatusText() {
+  const cur = miEditing && miEditing.item_type === 'county' ? priorOf(lookupData(miEditing)) : null;
+  return cur ? `Prior year on file: ${cur.rows.length.toLocaleString()} counties (${cur.columns.join(', ')}). Choose a new prior-year file only to replace those figures.` : '';
+}
+async function onPriorFile() {
+  const st = document.getElementById('f-prior-status');
+  const picked = [['MA', document.getElementById('f-prior-ma').files[0]], ['PDP', document.getElementById('f-prior-pdp').files[0]]].filter(x => x[1]);
+  miParsedPrior = null;
+  if (!picked.length) { st.textContent = priorStatusText(); return; }
+  st.textContent = 'Reading…';
+  try {
+    const cur = miEditing && miEditing.item_type === 'county' ? priorOf(lookupData(miEditing)) : null;
+    const { list, notes, data: d, unmatched } = await combineFiles(picked, cur);
+    miParsedPrior = d;
+    const states = new Set(d.rows.map(r => r[0])).size;
+    let msg = `${notes.join(' ')} Prior year: ${d.rows.length.toLocaleString()} counties in ${states} states. Figures: ${d.columns.join(', ')}.`;
+    if (list.length > 1 && unmatched) msg += ` ${unmatched.toLocaleString()} ${unmatched === 1 ? 'county is' : 'counties are'} in one file but not the other.`;
+    if (picked.length === 1 && !cur) msg += ` Add the prior-year ${picked[0][0] === 'PDP' ? 'MA' : 'PDP'} file too so every figure shows a change.`;
+    st.textContent = msg.trim();
   } catch (e) { st.textContent = e.message || String(e); }
 }
 
@@ -1079,12 +1212,19 @@ function openItemForm(id) {
   document.getElementById('f-body-note').value = it.item_type === 'note' ? (it.body || '') : '';
   document.getElementById('f-body-table').value = it.item_type === 'table' ? (it.body || '') : '';
   miRowAtt = Object.assign({}, it.attachments || {}); miRowNew = {}; miRowDel = new Set();
-  miParsedData = null;
+  miParsedData = null; miParsedPrior = null;
   document.getElementById('f-data-pdp').value = '';
   document.getElementById('f-data-ma').value = '';
+  document.getElementById('f-prior-pdp').value = '';
+  document.getElementById('f-prior-ma').value = '';
   document.getElementById('f-data-preview').innerHTML = '';
   { const d = it.item_type === 'county' ? lookupData(it) : null;
-    document.getElementById('f-data-status').textContent = d ? `Current data: ${d.rows.length.toLocaleString()} counties (${d.columns.join(', ')}). Choose a new PDP or MA file only to replace those figures.` : ''; }
+    const p = priorOf(d);
+    document.getElementById('f-data-status').textContent = d ? `Current data: ${d.rows.length.toLocaleString()} counties (${d.columns.join(', ')}). Choose a new PDP or MA file only to replace those figures.` : '';
+    document.getElementById('f-prior-label').value = p && p.label ? p.label : '';
+    document.getElementById('f-prior-clear').checked = false;
+    document.getElementById('f-prior-clear-wrap').hidden = !p;
+    document.getElementById('f-prior-status').textContent = priorStatusText(); }
   document.getElementById('f-order').value = it.sort_order ?? 100;
   document.getElementById('f-source').value = it.source_note || '';
   document.getElementById('f-source').placeholder = (it.item_type || 'pdf') === 'county' ? MI_COUNTY_SOURCE : 'e.g. CMS, carrier bulletin';
@@ -1131,9 +1271,15 @@ async function saveItem() {
     row.body = document.getElementById('f-body-table').value.replace(/\s+$/, '');
     if (parseTable(row.body).length < 2) { err.textContent = 'Paste a table with a heading row and at least one row.'; return; }
   } else if (miType === 'county') {
-    if (miParsedData) row.body = JSON.stringify(miParsedData);
-    else if (prev.item_type === 'county' && prev.body) row.body = prev.body;
-    else { err.textContent = 'Choose the PDP file and the MA file.'; return; }
+    // This year's figures (new files, or what's saved), plus the prior year's for the
+    // year-over-year change (new prior-year files, or what's saved, unless removed).
+    const saved = prev.item_type === 'county' ? lookupData(prev) : null;
+    const base = miParsedData || saved;
+    if (!base) { err.textContent = 'Choose the PDP file and the MA file.'; return; }
+    const pSrc = document.getElementById('f-prior-clear').checked ? null : (miParsedPrior || priorOf(saved));
+    const out = { columns: base.columns, rows: base.rows };
+    if (pSrc) out.prior = { columns: pSrc.columns, rows: pSrc.rows, label: document.getElementById('f-prior-label').value.trim() };
+    row.body = JSON.stringify(out);
   } else if (miType === 'pdf') {
     if (!file && !prev.file_path) { err.textContent = 'Choose a PDF file.'; return; }
     if (file && !/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { err.textContent = 'The file must be a PDF.'; return; }
@@ -1196,7 +1342,8 @@ async function saveItem() {
 
 async function toggleActive(id) {
   const it = miItems.find(x => x.id === id); if (!it) return;
-  const { error } = await bvp.from('market_intel_items').update({ is_active: !it.is_active })   // hiding/showing isn't an update to the content.eq('id', id);
+  // Hiding/showing isn't an update to the content, so "Last updated" stays as it is.
+  const { error } = await bvp.from('market_intel_items').update({ is_active: !it.is_active }).eq('id', id);
   if (error) { toast(error.message, true); return; }
   toast(it.is_active ? 'Hidden from agents' : 'Shown to agents');
   await loadAll(); render();
@@ -1260,6 +1407,8 @@ document.querySelectorAll('#f-type button').forEach(b => b.onclick = () => setTy
 document.getElementById('f-body-table').addEventListener('input', previewTable);
 document.getElementById('f-data-pdp').addEventListener('change', onDataFile);
 document.getElementById('f-data-ma').addEventListener('change', onDataFile);
+document.getElementById('f-prior-pdp').addEventListener('change', onPriorFile);
+document.getElementById('f-prior-ma').addEventListener('change', onPriorFile);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal('item-modal'); closeModal('cat-modal'); closeModal('pdf-modal'); } });
 document.getElementById('cat-new-name').addEventListener('keydown', e => { if (e.key === 'Enter') addCategory(); });
 
@@ -1274,7 +1423,7 @@ document.getElementById('cat-new-name').addEventListener('keydown', e => { if (e
   if (nameEl) nameEl.textContent = email;
   bvpGetActiveBook(miSession.user.id).then(b => {
     const el = document.getElementById('book-name');
-    if (el) el.textContent = b ? ((b.policy_count || 0).toLocaleString() + ' clients') : 'No book uploaded';
+    if (el) el.textContent = b ? (b.file_name + ' — ' + b.policy_count + ' policies') : 'No book uploaded';
   }).catch(() => {});
   try { const t = localStorage.getItem('bvp_mi_tab'); if (t) miTab = t; } catch (e) {}
   if (await loadAll()) render();
