@@ -49,7 +49,9 @@ function bvpIsAdmin(email) {
 function bvpSetAdminNavVisible(email) {
   const el = document.getElementById('bvp-sidenav-admin');
   if (!el) return;
-  el.style.display = bvpIsAdmin(email) ? 'flex' : 'none';
+  const yes = bvpIsAdmin(email);
+  document.documentElement.classList.toggle('bvp-admin', yes);
+  el.style.display = yes ? 'flex' : 'none';
 }
 
 // Enrollment type display name map — populated at runtime from enrollment_types table.
@@ -505,6 +507,7 @@ async function bvpGetAccess(force = false) {
     return { has_access: true, reason: 'unknown', error: error.message };
   }
   _bvpAccessCache = data || { has_access: false, reason: 'no_plan' };
+  _bvpRememberNavAccess(_bvpAccessCache);
   return _bvpAccessCache;
 }
 
@@ -692,12 +695,20 @@ function bvpIsAgencyOwner(access) { return bvpAgencyRole(access) === 'owner'; }
 function bvpAddAccountNav(access) {
   const bottom = document.querySelector('.bvp-sidenav-bottom');
   if (!bottom) return;
+  // Drawn early from the remembered answer? Undo whatever no longer applies.
+  if (!bvpIsAgencyManager(access)) {
+    ['bvp-sidenav-agency-group', 'bvp-sidenav-agency', 'bvp-sidenav-agency-clients',
+     'bvp-sidenav-agency-outreach', 'bvp-sidenav-team'].forEach(id => document.getElementById(id)?.remove());
+  } else if (!bvpIsAgencyOwner(access)) {
+    document.getElementById('bvp-sidenav-team')?.remove();
+  }
   const first = bottom.firstChild;
   if (bvpIsAgencyManager(access) && !document.getElementById('bvp-sidenav-agency')) {
     // An "Agency" group at the end of the main menu.
     const steps = document.querySelector('.bvp-sidenav-steps') || bottom;
     const sep = document.createElement('div');
     sep.className = 'bvp-sidenav-group';
+    sep.id = 'bvp-sidenav-agency-group';
     sep.style.cssText = 'margin:10px 21px 4px;padding-top:10px;border-top:1px solid rgba(61,162,114,0.15);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:rgba(122,191,154,.55);white-space:nowrap;height:24px;';
     sep.innerHTML = '<span class="bvp-sidenav-label" style="font-size:10px;">Agency</span>'; // hidden until the menu expands
     steps.appendChild(sep);
@@ -3671,3 +3682,67 @@ function bvpEvaluateUW(profile, conditions, drugs, carriers, data) {
              ruleFormNumber: ruleSource === 'state' ? ((data.stateFormNumber || {})[carrier] || null) : null };
   });
 }
+
+// ── DRAW THE MENU WITHOUT A BLINK ─────────────────────────────
+// Contact Us, Admin, the Agency group and the name menu used to appear only
+// after the sign-in check finished, a moment after the rest of the page, so
+// they blinked on every page change. Now they're drawn while the page is still
+// being read, from what this browser already knows (the saved sign-in and the
+// last access answer). The real checks still run afterwards and correct
+// anything out of date; the database still enforces who can do what.
+const _BVP_NAV_ACCESS_KEY = 'bvp_nav_access';
+
+function _bvpStoredSession() {
+  try {
+    const ref = new URL(BVP_URL).hostname.split('.')[0];
+    const raw = localStorage.getItem(`sb-${ref}-auth-token`);
+    const j = raw ? JSON.parse(raw) : null;
+    const user = j && (j.user || (j.currentSession && j.currentSession.user));
+    return user && user.id ? { user } : null;
+  } catch (_) { return null; }
+}
+
+function _bvpRememberNavAccess(a) {
+  try {
+    const me = _bvpStoredSession();
+    if (!me || !a || a.reason === 'unknown') return;
+    localStorage.setItem(_BVP_NAV_ACCESS_KEY, JSON.stringify({
+      uid: me.user.id, has_access: !!a.has_access, agency_id: a.agency_id || null, role: a.role || null }));
+  } catch (_) {}
+}
+
+function _bvpRememberedNavAccess(uid) {
+  try {
+    const a = JSON.parse(localStorage.getItem(_BVP_NAV_ACCESS_KEY) || 'null');
+    return a && a.uid === uid ? a : null;
+  } catch (_) { return null; }
+}
+
+(function bvpEarlyNav() {
+  const me = _bvpStoredSession();
+  if (!me) return;                       // signed out: nothing to draw early
+  if (bvpIsAdmin(me.user.email)) {
+    document.documentElement.classList.add('bvp-admin');
+    const st = document.createElement('style');
+    st.textContent = 'html.bvp-admin #bvp-sidenav-admin{display:flex !important}';
+    document.head.appendChild(st);
+  }
+  let navDone = false, menuDone = false;
+  const tryDraw = () => {
+    // Wait for the bottom section: by then the main menu above it is complete,
+    // so the Agency group lands at the end of it, not the top.
+    if (!navDone && document.querySelector('.bvp-sidenav-bottom')) {
+      navDone = true;
+      const a = _bvpRememberedNavAccess(me.user.id);
+      bvpAddAccountNav(a && a.has_access ? a : {});
+    }
+    if (!menuDone && document.querySelector('header .bvp-signout[onclick*="bvpSignOut"], header .btn-signout[onclick*="bvpSignOut"]')) {
+      menuDone = true;
+      bvpInstallUserMenu(me);
+    }
+    return navDone && menuDone;
+  };
+  const obs = new MutationObserver(() => { if (tryDraw()) obs.disconnect(); });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', () => { tryDraw(); obs.disconnect(); });
+})();
