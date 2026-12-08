@@ -498,6 +498,7 @@ body { padding-left: 64px; }
 <header>
   <div class="header-right">
     <span class="admin-badge">Admin</span>
+    <a class="btn-signout" href="bookvaluepro-admin-messages.html" style="text-decoration:none;">Messages<span id="msg-new-count"></span></a>
     <a class="btn-signout" href="bookvaluepro-admin-beta.html" style="text-decoration:none;">Beta testers</a>
     <span class="agent-email" id="agent-email"></span>
     <button class="btn-signout" onclick="bvpSignOut()">Sign out</button>
@@ -566,13 +567,16 @@ let adminSession = null;
 
   const email = adminSession.user.email;
 
-  if (!ADMIN_EMAILS.includes(email)) {
+  if (!bvpIsAdmin(email)) {
     // Not an admin — bounce silently to dashboard
     window.location.href = 'bookvaluepro-dashboard.html';
     return;
   }
 
   document.getElementById('agent-email').textContent = email;
+  // New Contact Us messages waiting (quietly skipped if migration 14 isn't run yet).
+  bvp.from('contact_messages').select('id', { count: 'exact', head: true }).eq('status', 'new')
+    .then(({ count, error }) => { if (!error && count) document.getElementById('msg-new-count').textContent = ` (${count} new)`; });
   await loadUsers();
 })();
 

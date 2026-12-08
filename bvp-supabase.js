@@ -36,10 +36,12 @@ const BVP_GI_TYPES = [
 // Single source of truth for who can see/use the admin tools.
 // bookvaluepro-admin.html also enforces this server-side-of-the-UI
 // (redirects away if the signed-in email isn't on this list).
-const BVP_ADMIN_EMAILS = ['info@bookvaluepro.com', 'jasonyoo@cox.net'];
+// Keep in sync with public.bvp_is_admin() in the database (migration 14) and
+// ADMIN_EMAILS in the contact-alert server function.
+const BVP_ADMIN_EMAILS = ['info@bookvaluepro.com', 'jason@bookvaluepro.com', 'josh@bookvaluepro.com'];
 
 function bvpIsAdmin(email) {
-  return !!email && BVP_ADMIN_EMAILS.includes(email);
+  return !!email && BVP_ADMIN_EMAILS.includes(String(email).trim().toLowerCase());
 }
 
 // Shows the "Admin" link in the side nav only for whitelisted emails.
@@ -358,6 +360,7 @@ async function bvpRequireLogin() {
   if (!session) { window.location.href = 'index.html'; return null; }
   bvpTrackActivity();
   bvpStartIdleTimer();
+  bvpInstallUserMenu(session);
   return session;
 }
 
@@ -379,6 +382,7 @@ async function bvpRequireAuth() {
 // ── ACCESS & BILLING ─────────────────────────────────────────
 const BVP_PLANS_PAGE   = 'bookvaluepro-plans.html';
 const BVP_ACCOUNT_PAGE = 'bookvaluepro-account.html';
+const BVP_CONTACT_PAGE = 'bookvaluepro-contact.html';
 
 // Display prices — must match the prices set up in Stripe.
 const BVP_PRICING = {
@@ -531,7 +535,7 @@ async function bvpOpenBillingPortal() {
   window.location.href = url;
 }
 
-// Adds "Account" (everyone) and, for agency owners, "Agency" + "Team" links
+// Adds "Contact Us" (everyone) and, for agency owners, "Agency" + "Team" links
 // to the bottom of the side nav on every tool page.
 function _bvpNavLink(id, href, label, svgPaths) {
   const a = document.createElement('a');
@@ -543,6 +547,140 @@ function _bvpNavLink(id, href, label, svgPaths) {
   const here = location.pathname.split('/').pop() + (new URLSearchParams(location.search).get('view') === 'agency' ? '?view=agency' : '');
   if (here === href) a.classList.add('active');
   return a;
+}
+
+// ── NAME MENU (top right) ─────────────────────────────────────
+// Replaces the email + "Sign out" button in the header of every signed-in page
+// with the agent's initials and name. Clicking it opens: name and email,
+// Account, Sign out. (Contact Us stays in the side menu.)
+// Pages keep writing to their #agent-email / #agent-name spans; those spans are
+// simply hidden. Pages whose header has no Sign out button are left alone.
+const _BVP_MENU_CSS = `
+.bvp-um{position:relative;flex-shrink:0;font-family:'DM Sans',sans-serif}
+.bvp-um-btn{display:flex;align-items:center;gap:9px;background:transparent;border:1px solid rgba(122,191,154,.3);border-radius:22px;padding:4px 12px 4px 4px;color:#cfe8da;cursor:pointer;font:inherit;font-size:13px;max-width:260px}
+.bvp-um-btn:hover,.bvp-um-btn[aria-expanded="true"]{border-color:#3da272;color:#fff}
+.bvp-um-btn:focus-visible{outline:2px solid #3da272;outline-offset:2px}
+.bvp-um-av{width:28px;height:28px;border-radius:50%;flex-shrink:0;background:#1a5c3a;border:1.5px solid #3da272;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;letter-spacing:.03em}
+.bvp-um-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bvp-um-caret{width:10px;height:10px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.bvp-um-btn[aria-expanded="true"] .bvp-um-caret{transform:rotate(180deg)}
+.bvp-um-pop{position:absolute;right:0;top:calc(100% + 8px);min-width:240px;background:#fff;border:1px solid #dde8e2;border-radius:12px;box-shadow:0 12px 32px rgba(13,46,30,.18);padding:6px;z-index:900;display:none}
+.bvp-um-pop.open{display:block}
+.bvp-um-who{padding:10px 12px 12px;border-bottom:1px solid #eef3f0;margin-bottom:6px}
+.bvp-um-who b{display:block;color:#0d2e1e;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bvp-um-who span{display:block;color:#556b5e;font-size:12px;margin-top:2px;word-break:break-all}
+.bvp-um-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:none;background:none;border-radius:8px;color:#1a1a1a;font:inherit;font-size:14px;text-decoration:none;cursor:pointer;text-align:left}
+.bvp-um-item:hover,.bvp-um-item:focus-visible{background:#e6f5ee;color:#1a5c3a;outline:none}
+.bvp-um-item.current{color:#1a5c3a;font-weight:600}
+.bvp-um-item svg{width:16px;height:16px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.bvp-um-sep{height:1px;background:#eef3f0;margin:6px 4px}
+.bvp-um-hide{display:none !important}
+@media (max-width:640px){.bvp-um-name,.bvp-um-caret{display:none}.bvp-um-btn{padding:3px;border-radius:50%}}`;
+
+function _bvpInitials(name, email) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return String(email || '?').slice(0, 1).toUpperCase();
+}
+
+function _bvpEsc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+// The agent's name: licensing name, else sender-profile name, else nothing.
+// Cached for the browser session so the menu doesn't flicker between pages.
+async function _bvpMenuName(session) {
+  const key = 'bvp_menu_name_' + session.user.id;
+  try { const c = sessionStorage.getItem(key); if (c !== null) return c; } catch (_) {}
+  let name = '';
+  try {
+    const [{ data: lic }, { data: prof }] = await Promise.all([
+      bvp.from('agent_licensing').select('full_name').eq('user_id', session.user.id).maybeSingle(),
+      bvp.from('agent_profiles').select('display_name').eq('user_id', session.user.id).maybeSingle(),
+    ]);
+    name = ((lic && lic.full_name) || (prof && prof.display_name) || '').trim();
+  } catch (_) {}
+  try { sessionStorage.setItem(key, name); } catch (_) {}
+  return name;
+}
+
+// Call after the agent's name changes (e.g. on the Account page) to refresh it.
+function bvpClearMenuName() {
+  try { Object.keys(sessionStorage).filter(k => k.startsWith('bvp_menu_name_')).forEach(k => sessionStorage.removeItem(k)); } catch (_) {}
+}
+
+async function bvpInstallUserMenu(session) {
+  if (!session || document.getElementById('bvp-um')) return;
+  const signout = document.querySelector('header .bvp-signout[onclick*="bvpSignOut"], header .btn-signout[onclick*="bvpSignOut"]');
+  if (!signout) return;
+
+  if (!document.getElementById('bvp-um-css')) {
+    const st = document.createElement('style');
+    st.id = 'bvp-um-css'; st.textContent = _BVP_MENU_CSS;
+    document.head.appendChild(st);
+  }
+
+  const email = session.user.email || '';
+  const here = location.pathname.split('/').pop();
+  const wrap = document.createElement('div');
+  wrap.className = 'bvp-um'; wrap.id = 'bvp-um';
+  wrap.innerHTML = `
+    <button type="button" class="bvp-um-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="bvp-um-pop">
+      <span class="bvp-um-av" aria-hidden="true"></span>
+      <span class="bvp-um-name"></span>
+      <svg class="bvp-um-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3"/></svg>
+    </button>
+    <div class="bvp-um-pop" id="bvp-um-pop" role="menu">
+      <div class="bvp-um-who"><b></b><span>${_bvpEsc(email)}</span></div>
+      <a role="menuitem" class="bvp-um-item${here === BVP_ACCOUNT_PAGE ? ' current' : ''}" href="${BVP_ACCOUNT_PAGE}">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7"/></svg>Account</a>
+      <div class="bvp-um-sep" role="separator"></div>
+      <button role="menuitem" type="button" class="bvp-um-item" data-act="signout">
+        <svg viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>Sign out</button>
+    </div>`;
+
+  // Hide the old email text and Sign out button; put the menu where they were.
+  const parent = signout.parentElement;
+  parent.querySelectorAll(':scope > .bvp-agent-email, :scope > .agent-email').forEach(el => el.classList.add('bvp-um-hide'));
+  signout.classList.add('bvp-um-hide');
+  parent.insertBefore(wrap, signout);
+
+  const btn = wrap.querySelector('.bvp-um-btn');
+  const pop = wrap.querySelector('.bvp-um-pop');
+  const items = () => [...pop.querySelectorAll('.bvp-um-item')];
+  const setName = (name) => {
+    const label = name || email;
+    wrap.querySelector('.bvp-um-av').textContent = _bvpInitials(name, email);
+    wrap.querySelector('.bvp-um-name').textContent = label;
+    wrap.querySelector('.bvp-um-who b').textContent = label;
+    btn.setAttribute('aria-label', `Account menu for ${label}`);
+    btn.title = email;
+  };
+  const open = (focusFirst) => {
+    pop.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
+    if (focusFirst) items()[0].focus();
+  };
+  const close = (refocus) => {
+    if (!pop.classList.contains('open')) return;
+    pop.classList.remove('open'); btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus();
+  };
+
+  setName('');
+  btn.addEventListener('click', () => pop.classList.contains('open') ? close(false) : open(false));
+  btn.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); open(true); } });
+  pop.addEventListener('keydown', e => {
+    const list = items(), i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); close(true); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    else if (e.key === 'Tab') close(false);
+  });
+  document.addEventListener('click', e => { if (!wrap.contains(e.target)) close(false); });
+  pop.querySelector('[data-act="signout"]').addEventListener('click', () => { bvpClearMenuName(); bvpSignOut(); });
+
+  setName(await _bvpMenuName(session));
 }
 
 // Agency roles. Managers (owner + admins) see the team's books and can send
@@ -577,9 +715,11 @@ function bvpAddAccountNav(access) {
     const nav = document.getElementById('bvp-sidenav');
     if (nav) nav.style.overflowY = 'auto';
   }
-  if (!document.getElementById('bvp-sidenav-account')) {
-    bottom.insertBefore(_bvpNavLink('bvp-sidenav-account', BVP_ACCOUNT_PAGE, 'Account',
-      '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7"/>'), first);
+  // Account and Sign out live in the name menu at the top right (bvpInstallUserMenu).
+  // "Contact Us" stays in the side menu, at the top of the bottom section.
+  if (!document.getElementById('bvp-sidenav-contact')) {
+    bottom.insertBefore(_bvpNavLink('bvp-sidenav-contact', BVP_CONTACT_PAGE, 'Contact Us',
+      '<path d="M21 11.5a8.4 8.4 0 01-12.3 7.5L3 21l2-5.4A8.4 8.4 0 1121 11.5z"/><path d="M9.8 9.3a2.3 2.3 0 014.4.9c0 1.5-2.2 2-2.2 3.3"/><path d="M12 16.3h.01"/>'), bottom.firstChild);
   }
 }
 

@@ -161,6 +161,7 @@ async function save() {
       if (e2) throw new Error('Your licensing details were saved, but the sender details weren\'t: ' + e2.message);
     }
     await bvpGetSetup(true);
+    bvpClearMenuName();
     showMsg('Saved.', 'ok');
     const next = bvpSetupNext();
     if (next) location.href = next; else await bvpSmartRedirect(me.id);
