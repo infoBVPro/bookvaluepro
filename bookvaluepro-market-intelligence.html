@@ -495,6 +495,8 @@ body { padding-left: 64px; }
 const MI_BUCKET = 'market-intel';
 const MI_TYPE_LABEL = { pdf: 'PDF', link: 'Link', note: 'Note', table: 'Table', county: 'State & county', gi_rules: 'State GI rules' };
 const MI_COUNTY_SOURCE = 'CMS State/County Penetration files';
+// Shown when the database refuses a change without an error (no rows changed).
+const MI_NO_PERMISSION = "Nothing was saved: the database didn't let this account change Market Intelligence. Its email needs to be on the admin list in market_intel_is_admin() (run market_intel_admin_emails.sql in Supabase).";
 const MI_XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 let miSession = null, miAdmin = false;
 let miCats = [], miItems = [];
@@ -1411,9 +1413,12 @@ async function saveItem() {
       dropPaths = Object.values(prevAtt).map(a => a.path).filter(Boolean);
     }
     let res;
-    if (miEditing) res = await bvp.from('market_intel_items').update(row).eq('id', miEditing.id);
-    else res = await bvp.from('market_intel_items').insert({ ...row, created_by: miSession.user.email });
+    // .select() returns the saved row, so a save the database quietly refused (no rows changed,
+    // e.g. the signed-in email isn't in market_intel_is_admin()) is reported instead of saying "Saved".
+    if (miEditing) res = await bvp.from('market_intel_items').update(row).eq('id', miEditing.id).select('id');
+    else res = await bvp.from('market_intel_items').insert({ ...row, created_by: miSession.user.email }).select('id');
     if (res.error) throw new Error(res.error.message);
+    if (!res.data || !res.data.length) throw new Error(MI_NO_PERMISSION);
     if (oldPath && oldPath !== row.file_path) await bvp.storage.from(MI_BUCKET).remove([oldPath]);
     if (dropPaths.length) await bvp.storage.from(MI_BUCKET).remove(dropPaths);
     closeModal('item-modal');
@@ -1429,8 +1434,9 @@ async function saveItem() {
 async function toggleActive(id) {
   const it = miItems.find(x => x.id === id); if (!it) return;
   // Hiding/showing isn't an update to the content, so "Last updated" stays as it is.
-  const { error } = await bvp.from('market_intel_items').update({ is_active: !it.is_active }).eq('id', id);
+  const { data, error } = await bvp.from('market_intel_items').update({ is_active: !it.is_active }).eq('id', id).select('id');
   if (error) { toast(error.message, true); return; }
+  if (!data || !data.length) { toast(MI_NO_PERMISSION, true); return; }
   toast(it.is_active ? 'Hidden from agents' : 'Shown to agents');
   await loadAll(); render();
 }
