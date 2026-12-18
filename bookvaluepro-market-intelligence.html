@@ -429,6 +429,7 @@ body { padding-left: 64px; }
           <label class="mi-check" id="f-prior-clear-wrap" hidden><input type="checkbox" id="f-prior-clear"> Remove the prior-year figures</label>
         </div>
         <div class="mi-hint" id="f-prior-status"></div>
+        <div class="mi-hint" id="f-month-note" aria-live="polite"></div>
       </div>
 
       <div class="mi-row2">
@@ -504,6 +505,9 @@ const miOpenNotes = new Set();
 const miLookupSel = {};      // item id -> { state, county } picked on its card
 let miParsedData = null;     // State & county data read from the file chosen in the form
 let miParsedPrior = null;    // prior-year State & county data read from the prior-year files
+// Files still being read, and the last read error, so Save never quietly keeps the old figures.
+const miReading = { data: false, prior: false };
+let miDataErr = '', miPriorErr = '';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const fmtDate = d => d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
@@ -909,11 +913,13 @@ async function combineFiles(picked, cur) {
 }
 
 async function onDataFile() {
+  applyFileMonths();
   const st = document.getElementById('f-data-status'), pv = document.getElementById('f-data-preview');
   const picked = [['MA', document.getElementById('f-data-ma').files[0]], ['PDP', document.getElementById('f-data-pdp').files[0]]].filter(x => x[1]);
-  miParsedData = null; pv.innerHTML = '';
+  miParsedData = null; miDataErr = ''; pv.innerHTML = '';
   if (!picked.length) { st.textContent = ''; return; }
   st.textContent = 'Reading…';
+  miReading.data = true;
   try {
     // Editing with only one file: keep the other product's figures from the current data.
     const cur = miEditing && miEditing.item_type === 'county' ? lookupData(miEditing) : null;
@@ -932,7 +938,73 @@ async function onDataFile() {
     pv.innerHTML = `<div class="mi-table-wrap"><table class="mi-table"><thead><tr><th>State</th><th>County</th>${d.columns.map(c => `<th style="text-align:right">${esc(c)}</th>`).join('')}</tr></thead><tbody>`
       + d.rows.slice(0, 5).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td>${r.slice(2).map(v => `<td class="num">${fmtNum(v)}</td>`).join('')}</tr>`).join('')
       + `</tbody></table></div><div class="mi-hint">First 5 rows shown (penetration appears as a percent on the page).</div>`;
-  } catch (e) { st.textContent = e.message || String(e); }
+  } catch (e) {
+    miDataErr = e.message || String(e);
+    st.innerHTML = `<span style="color:var(--decline)">${esc(miDataErr)}</span>`;
+  } finally { miReading.data = false; }
+}
+
+// ── MONTH FROM THE CMS FILE NAMES ──
+// CMS names its files with the report month, e.g. State_County_Penetration_MA_2026_12.csv.
+// When files are chosen, the month in the card title ("… Nov 2026") and the "Compared with"
+// label are filled in from them, and mismatched months are flagged.
+const MI_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function monthFromName(name) {
+  const s = String(name || '');
+  let m = s.match(/(20\d\d)[\s_.-]?(0[1-9]|1[0-2])(?!\d)/);
+  if (m) return { y: +m[1], m: +m[2] };
+  m = s.match(/(?:^|\D)(0?[1-9]|1[0-2])[\s_.-](20\d\d)(?!\d)/);
+  if (m) return { y: +m[2], m: +m[1] };
+  return null;
+}
+const monLabel = d => `${MI_MON[d.m - 1]} ${d.y}`;
+const sameMonth = (a, b) => a && b && a.y === b.y && a.m === b.m;
+// The report month of the files chosen in two file boxes (null if unknown or the two differ).
+function filesMonth(ids) {
+  const fs = ids.map(id => document.getElementById(id).files[0]).filter(Boolean);
+  const ms = fs.map(f => monthFromName(f.name));
+  if (!fs.length) return { any: false, month: null };
+  if (ms.some(x => !x)) return { any: true, month: null, unknown: true };
+  const mixed = ms.some(x => !sameMonth(x, ms[0]));
+  return { any: true, month: mixed ? null : ms[0], mixed, ms };
+}
+// A month and year written in a title or label, e.g. "Nov 2026" or "November 2026".
+const MI_MON_RE = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(20\d\d)\b/i;
+const monthInText = t => { const m = String(t || '').match(MI_MON_RE); return m ? { y: +m[2], m: MI_MON.findIndex(x => m[1].toLowerCase().startsWith(x.toLowerCase())) + 1 } : null; };
+function applyFileMonths() {
+  const box = document.getElementById('f-month-note');
+  if (!box) return;
+  const done = [], warn = [];
+  const cur = filesMonth(['f-data-ma', 'f-data-pdp']);
+  const pri = filesMonth(['f-prior-ma', 'f-prior-pdp']);
+  if (cur.mixed) warn.push(`The MA and PDP files are from different months (${cur.ms.map(monLabel).join(' and ')}). Check that you picked the right files.`);
+  if (pri.mixed) warn.push(`The prior-year MA and PDP files are from different months (${pri.ms.map(monLabel).join(' and ')}).`);
+  // Title: swap the month in it for the files' month (or start one if the title is blank).
+  if (cur.month) {
+    const t = document.getElementById('f-title'), lab = monLabel(cur.month);
+    if (MI_MON_RE.test(t.value)) {
+      const nv = t.value.replace(MI_MON_RE, lab);
+      if (nv !== t.value) { t.value = nv; done.push(`Title updated to "${nv}".`); }
+    } else if (!t.value.trim()) { t.value = `MA/PDP State/County Penetration ${lab}`; done.push(`Title set to "${t.value}".`); }
+    else warn.push(`The title doesn't name a month, so it wasn't changed. These files are ${lab}.`);
+  }
+  // Compared with: the prior-year files' month.
+  const pl = document.getElementById('f-prior-label');
+  if (pri.month) {
+    const lab = monLabel(pri.month);
+    if (pl.value.trim() !== lab) { pl.value = lab; done.push(`"Compared with" set to ${lab}.`); }
+  }
+  // The comparison should be the same month one year earlier.
+  const curM = cur.month || monthInText(document.getElementById('f-title').value);
+  const priM = pri.month || (!pri.any && !document.getElementById('f-prior-clear').checked ? monthInText(pl.value) : null);
+  if (curM && priM && !sameMonth(priM, { y: curM.y - 1, m: curM.m })) {
+    const want = monLabel({ y: curM.y - 1, m: curM.m });
+    warn.push(pri.any
+      ? `The prior-year files are ${monLabel(priM)}, not ${want}, so the changes won't compare the same month.`
+      : `The prior year on file is ${monLabel(priM)}. Load the ${want} MA and PDP files as the prior year so the changes compare ${monLabel(curM)} with ${want}.`);
+  }
+  box.innerHTML = [done.length ? `<span style="color:var(--forest)">${esc(done.join(' '))}</span>` : '',
+                   warn.length ? `<span style="color:var(--review)">${esc(warn.join(' '))}</span>` : ''].filter(Boolean).join('<br>');
 }
 
 // Prior-year files: read the same way as the current files and stored with the item as "prior".
@@ -941,11 +1013,13 @@ function priorStatusText() {
   return cur ? `Prior year on file: ${cur.rows.length.toLocaleString()} counties (${cur.columns.join(', ')}). Choose a new prior-year file only to replace those figures.` : '';
 }
 async function onPriorFile() {
+  applyFileMonths();
   const st = document.getElementById('f-prior-status');
   const picked = [['MA', document.getElementById('f-prior-ma').files[0]], ['PDP', document.getElementById('f-prior-pdp').files[0]]].filter(x => x[1]);
-  miParsedPrior = null;
+  miParsedPrior = null; miPriorErr = '';
   if (!picked.length) { st.textContent = priorStatusText(); return; }
   st.textContent = 'Reading…';
+  miReading.prior = true;
   try {
     const cur = miEditing && miEditing.item_type === 'county' ? priorOf(lookupData(miEditing)) : null;
     const { list, notes, data: d, unmatched } = await combineFiles(picked, cur);
@@ -955,7 +1029,10 @@ async function onPriorFile() {
     if (list.length > 1 && unmatched) msg += ` ${unmatched.toLocaleString()} ${unmatched === 1 ? 'county is' : 'counties are'} in one file but not the other.`;
     if (picked.length === 1 && !cur) msg += ` Add the prior-year ${picked[0][0] === 'PDP' ? 'MA' : 'PDP'} file too so every figure shows a change.`;
     st.textContent = msg.trim();
-  } catch (e) { st.textContent = e.message || String(e); }
+  } catch (e) {
+    miPriorErr = e.message || String(e);
+    st.innerHTML = `<span style="color:var(--decline)">${esc(miPriorErr)}</span>`;
+  } finally { miReading.prior = false; }
 }
 
 // ── STATE GI RULES (live from state_gi_rules) ──
@@ -1214,7 +1291,7 @@ function openItemForm(id) {
   document.getElementById('f-body-note').value = it.item_type === 'note' ? (it.body || '') : '';
   document.getElementById('f-body-table').value = it.item_type === 'table' ? (it.body || '') : '';
   miRowAtt = Object.assign({}, it.attachments || {}); miRowNew = {}; miRowDel = new Set();
-  miParsedData = null; miParsedPrior = null;
+  miParsedData = null; miParsedPrior = null; miDataErr = ''; miPriorErr = '';
   document.getElementById('f-data-pdp').value = '';
   document.getElementById('f-data-ma').value = '';
   document.getElementById('f-prior-pdp').value = '';
@@ -1226,7 +1303,8 @@ function openItemForm(id) {
     document.getElementById('f-prior-label').value = p && p.label ? p.label : '';
     document.getElementById('f-prior-clear').checked = false;
     document.getElementById('f-prior-clear-wrap').hidden = !p;
-    document.getElementById('f-prior-status').textContent = priorStatusText(); }
+    document.getElementById('f-prior-status').textContent = priorStatusText();
+    document.getElementById('f-month-note').innerHTML = ''; }
   document.getElementById('f-order').value = it.sort_order ?? 100;
   document.getElementById('f-source').value = it.source_note || '';
   document.getElementById('f-source').placeholder = (it.item_type || 'pdf') === 'county' ? MI_COUNTY_SOURCE : 'e.g. CMS, carrier bulletin';
@@ -1276,6 +1354,12 @@ async function saveItem() {
     // This year's figures (new files, or what's saved), plus the prior year's for the
     // year-over-year change (new prior-year files, or what's saved, unless removed).
     const saved = prev.item_type === 'county' ? lookupData(prev) : null;
+    const has = id => document.getElementById(id).files.length > 0;
+    const pickedCur = has('f-data-ma') || has('f-data-pdp');
+    const pickedPrior = has('f-prior-ma') || has('f-prior-pdp');
+    if (miReading.data || miReading.prior) { err.textContent = 'Still reading the files. Wait until the figures appear under the file boxes, then click Save again.'; return; }
+    if (pickedCur && !miParsedData) { err.textContent = `The new MA/PDP file couldn't be read, so nothing was saved. ${miDataErr || 'Choose the file again.'}`; return; }
+    if (pickedPrior && !miParsedPrior && !document.getElementById('f-prior-clear').checked) { err.textContent = `The prior-year file couldn't be read, so nothing was saved. ${miPriorErr || 'Choose the file again.'}`; return; }
     const base = miParsedData || saved;
     if (!base) { err.textContent = 'Choose the PDP file and the MA file.'; return; }
     const pSrc = document.getElementById('f-prior-clear').checked ? null : (miParsedPrior || priorOf(saved));
@@ -1333,7 +1417,7 @@ async function saveItem() {
     if (oldPath && oldPath !== row.file_path) await bvp.storage.from(MI_BUCKET).remove([oldPath]);
     if (dropPaths.length) await bvp.storage.from(MI_BUCKET).remove(dropPaths);
     closeModal('item-modal');
-    toast(miEditing ? 'Saved' : 'Added');
+    toast((miEditing ? 'Saved' : 'Added') + (miType === 'county' && miParsedData ? ` — new figures for ${miParsedData.rows.length.toLocaleString()} counties` : ''));
     await loadAll(); render();
   } catch (e) {
     err.textContent = e.message || String(e);
@@ -1411,6 +1495,7 @@ document.getElementById('f-data-pdp').addEventListener('change', onDataFile);
 document.getElementById('f-data-ma').addEventListener('change', onDataFile);
 document.getElementById('f-prior-pdp').addEventListener('change', onPriorFile);
 document.getElementById('f-prior-ma').addEventListener('change', onPriorFile);
+document.getElementById('f-prior-clear').addEventListener('change', applyFileMonths);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal('item-modal'); closeModal('cat-modal'); closeModal('pdf-modal'); } });
 document.getElementById('cat-new-name').addEventListener('keydown', e => { if (e.key === 'Enter') addCategory(); });
 
