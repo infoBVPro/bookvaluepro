@@ -119,6 +119,8 @@ header {
 
 .user-sub { font-size: 11.5px; color: var(--accent-2); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }
 .account-card { background: #fff; border: 1px solid var(--cream-2); border-radius: 10px; padding: 14px 20px; font-size: 13px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 14px; }
+.prem-warn { background: #fff8e6; border: 1px solid #f0d9a6; color: #6b4a00; border-radius: 10px; padding: 11px 16px; font-size: 13px; margin-bottom: 12px; }
+.user-tag.warn { color: #f0c36a; }
 .account-card b { font-weight: 500; color: var(--ink); }
 .user-list::-webkit-scrollbar { width: 4px; }
 .user-list::-webkit-scrollbar-track { background: transparent; }
@@ -648,6 +650,7 @@ function renderUserList() {
           ${u.active_book
             ? `<span class="user-tag">${u.policy_count.toLocaleString()} policies</span>`
             : `<span class="user-tag no-book">No book</span>`}
+          ${u.premium_flags ? `<span class="user-tag warn" title="Premiums that don't look monthly">⚠ ${u.premium_flags} premium${u.premium_flags === 1 ? '' : 's'} to check</span>` : ''}
           ${u.agency_name ? `<span class="user-tag">${esc(u.agency_name)}</span>` : ''}
           <span class="user-tag">${u.last_sign_in_at ? 'Signed in ' + fmtDay(u.last_sign_in_at) : 'Never signed in'}</span>
         </div>
@@ -698,6 +701,14 @@ async function selectUser(agentId) {
       return;
     }
   }
+  // Lapsed and replaced policies aren't part of the book. Values are worked out
+  // now from commission rates (uploads no longer store them).
+  policies = policies.filter(p => p.status !== 'lapsed').map(p => bvpPreparePolicy(p));
+  if (policies.length) {
+    try {
+      policies = await bvpEnrichPolicies(agentId, policies, Number(activeBook.discount_rate) || 10, Number(activeBook.savings_pct) || 10);
+    } catch (e) { console.error('admin values:', e); policies.forEach(p => { p.curr_npv = p.ren_npv = null; }); }
+  }
   if (!selectedUser || selectedUser.agent_id !== agentId) return;   // another user was picked meanwhile
 
   renderDetail(selectedUser, policies);
@@ -727,6 +738,8 @@ function renderDetail(user, policies) {
   const totalCurrNPV = policies.reduce((s, p) => s + (parseFloat(p.curr_npv) || 0), 0);
   const totalRenNPV  = policies.reduce((s, p) => s + (parseFloat(p.ren_npv) || 0), 0);
   const npvLift = totalRenNPV - totalCurrNPV;
+  const npvKnown = policies.some(p => p.curr_npv != null);
+  const oddPrem = policies.filter(p => (p._issues ? p._issues.check : []).some(i => i.field === 'premium')).length;
 
   // Carrier breakdown
   const byCarrier = {};
@@ -865,6 +878,7 @@ function renderDetail(user, policies) {
 
     <!-- Financial snapshot -->
     <div class="section-label">Financial Snapshot</div>
+    ${oddPrem ? `<div class="prem-warn"><b>${oddPrem} of ${totalPolicies} premiums look wrong</b> for a monthly Med Supp premium (under $${BVP_PREMIUM_MIN} a month, or over $${BVP_PREMIUM_CAPS['HD G']} for high-deductible plans, $${BVP_PREMIUM_CAPS['K']} for Plan K, $${BVP_PREMIUM_CAPS['N']} for Plan N or $${BVP_PREMIUM_MAX.toLocaleString()} for other plans). A premium column was probably uploaded as monthly when it was annual, so the figures below are off.</div>` : ''}
     <div class="stats-grid">
       <div class="stat-card">
         <div class="stat-val">${fmtDollar(totalCurrPrem)}</div>
@@ -879,8 +893,8 @@ function renderDetail(user, policies) {
         <div class="stat-label">Avg annual premium per policy</div>
       </div>
       <div class="stat-card">
-        <div class="stat-val green">${npvLift >= 0 ? '+' : ''}${fmtDollar(npvLift)}</div>
-        <div class="stat-label">Total NPV lift if all renewed</div>
+        <div class="stat-val green">${!npvKnown ? '—' : (npvLift >= 0 ? '+' : '−') + fmtDollar(Math.abs(npvLift))}</div>
+        <div class="stat-label">Total NPV lift if all renewed (standard commission rates)</div>
       </div>
     </div>
 

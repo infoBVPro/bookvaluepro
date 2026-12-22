@@ -382,6 +382,12 @@ main {
 .mode-q { font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 8px; }
 .mode-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--ink-2); }
 .mode-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.mode-cols { display: grid; gap: 8px; }
+.mode-cols label { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.mode-cols em { font-style: normal; color: var(--ink-3); }
+.mode-cols select { font: inherit; font-size: 13px; padding: 7px 10px; border: 1.5px solid var(--cream-2); border-radius: 8px; background: #fff; min-width: 210px; }
+.mode-note { font-size: 12.5px; line-height: 1.45; color: #6b4a00; background: #fff8e6; border: 1px solid #f0d9a6; border-radius: 8px; padding: 8px 11px; margin-top: 10px; }
+.mode-note:empty { display: none; }
 .mode-hint { font-size: 12px; color: var(--ink-3); margin-top: 8px; line-height: 1.45; }
 
 /* ── FIELD MAPPING ── */
@@ -981,14 +987,13 @@ body { padding-left: 64px; }
 
       <!-- How the premiums in this file are paid (2026-11-30) -->
       <div class="mode-box" id="mode-box">
-        <div class="mode-q" id="mode-q">The premiums in this file are:</div>
-        <div class="mode-opts" role="radiogroup" aria-labelledby="mode-q">
-          <label><input type="radio" name="file-prem-mode" value="monthly" checked> Monthly</label>
-          <label><input type="radio" name="file-prem-mode" value="quarterly"> Quarterly</label>
-          <label><input type="radio" name="file-prem-mode" value="semiannual"> Semi-annual</label>
-          <label><input type="radio" name="file-prem-mode" value="annual"> Annual</label>
+        <div class="mode-q" id="mode-q">Is each premium column monthly or annual?</div>
+        <div class="mode-cols" id="mode-cols">
+          <label id="mode-row-curr"><span>Current premium <em id="mode-col-curr"></em></span><select id="mode-curr"></select></label>
+          <label id="mode-row-comm"><span>Commissionable premium <em id="mode-col-comm"></em></span><select id="mode-comm"></select></label>
         </div>
-        <div class="mode-hint" id="mode-hint">BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.</div>
+        <div class="mode-note" id="mode-note" role="status"></div>
+        <div class="mode-hint" id="mode-hint">Amounts are converted to monthly when you upload.</div>
       </div>
 
       <!-- No plan column: one plan for the whole file (2026-12-04) -->
@@ -1625,31 +1630,123 @@ function modeFromHeader(h) {
   if (/month/.test(t)) return 'monthly';
   return null;
 }
-let _modePresetFor = null;
-function updateModeBox() {
-  const premCol = state.mappings['CurrPremium'] || '';
-  const guess = modeFromHeader(premCol);
-  if (premCol && premCol !== _modePresetFor) {
-    _modePresetFor = premCol;
-    if (guess) {
-      const r = document.querySelector(`input[name="file-prem-mode"][value="${guess}"]`);
-      if (r) r.checked = true;
+// ── How each premium column is stated (2026-12-22) ──
+// Carriers mix them: e.g. a file with an ANNUAL current premium next to a MONTHLY
+// commissionable premium, even with a Payment Mode of "monthly". So each column
+// has its own setting, preset from the numbers themselves (then the column name).
+// 'row' = each row's own Payment Mode (monthly when it's blank).
+const PREM_COLS = { curr: 'CurrPremium', comm: 'CommPremium' };
+
+// Number codes in a Payment Mode column: any 3 or 6 means "months between
+// payments" (1 = monthly … 12 = annual); otherwise payments per year.
+function rowModeScheme() {
+  const col = state.mappings['PremiumMode'];
+  const nums = col ? (state.rows || []).map(r => String(r[col] ?? '').trim()).filter(v => /^\d+$/.test(v)) : [];
+  return nums.some(v => v === '3' || v === '6') ? 'months' : 'perYear';
+}
+// One row's premium as a monthly amount, or null.
+function monthlyPremium(row, which, mode, scheme) {
+  const col = state.mappings[PREM_COLS[which]];
+  const amt = col ? bvpReadMoney(row[col]) : null;
+  if (!(amt > 0)) return null;
+  const modeCol = state.mappings['PremiumMode'];
+  return bvpToMonthly(amt, mode === 'row' ? (bvpPremiumModeOf(modeCol ? row[modeCol] : null, scheme) || 'monthly') : mode);
+}
+
+// The plan a row is saved with: its own, or the one chosen for the whole file when
+// there's no plan column or the column doesn't name one ("Medicare Supplement").
+function rowPlan(row, oddPlans) {
+  const col = state.mappings['PlanType'], raw = col ? (row[col] || null) : null;
+  return !col || (oddPlans && !bvpPlanCanon(raw)) ? (document.getElementById('file-plan-select').value || 'G') : raw;
+}
+
+// Works out the likeliest setting for each column. Returns { curr, comm, why }.
+function guessPremiumModes() {
+  const rows = state.rows || [], scheme = rowModeScheme();
+  const has = k => !!state.mappings[PREM_COLS[k]];
+  const base = k => state.mappings['PremiumMode'] ? 'row' : (modeFromHeader(state.mappings[PREM_COLS[k]]) || 'monthly');
+  const set = { curr: base('curr'), comm: base('comm') }, why = [];
+  const name = { curr: 'current', comm: 'commissionable' };
+  const money = v => '$' + Math.round(v).toLocaleString();
+  const oddPlans = planColumnUnreadable();
+  // 1. One column is about 12, 6 or 3 times the other → it covers more months.
+  if (has('curr') && has('comm')) {
+    const ratios = rows.map(r => { const a = monthlyPremium(r, 'curr', set.curr, scheme), b = monthlyPremium(r, 'comm', set.comm, scheme); return a && b ? a / b : null; }).filter(Boolean);
+    for (const [k, rs] of [['curr', ratios], ['comm', ratios.map(x => 1 / x)]]) {
+      const hit = [[12, 'annual'], [6, 'semiannual'], [3, 'quarterly']].find(([n]) => rs.length && rs.filter(x => Math.abs(x / n - 1) < 0.12).length >= rs.length * 0.6);
+      if (hit && (set[k] === 'monthly' || set[k] === 'row')) {
+        set[k] = hit[1];
+        why.push(`Your ${name[k]} premiums are about ${hit[0]} times the ${name[k === 'curr' ? 'comm' : 'curr']} ones, so we set them to ${BVP_PREMIUM_MODES[hit[1]].label}.`);
+        break;
+      }
     }
   }
-  const hasCol = !!state.mappings['PremiumMode'];
-  document.getElementById('mode-q').textContent = hasCol
-    ? 'When a row has no payment mode, its premium is:'
-    : 'The premiums in this file are:';
-  document.getElementById('mode-hint').textContent = (hasCol
-    ? `Each row's own payment mode (from "${state.mappings['PremiumMode']}") is used when it has one. `
-    : '') + (guess && guess !== 'monthly' && !hasCol ? `We picked ${BVP_PREMIUM_MODES[guess].label.toLowerCase()} because your premium column is called "${premCol}". ` : '')
-    + 'BookValuePro works in monthly premiums. Quarterly, semi-annual and annual amounts are converted to monthly when you upload.';
+  // 2. Most clients are over the monthly cap for their own plan → annual.
+  ['curr', 'comm'].forEach(k => {
+    if (!has(k) || set[k] === 'annual') return;
+    const all = rows.map(r => ({ amt: monthlyPremium(r, k, set[k], scheme), plan: rowPlan(r, oddPlans) })).filter(x => x.amt != null);
+    const over = all.filter(x => x.amt > bvpPremiumCap(x.plan)).sort((a, b) => a.amt - b.amt);
+    if (over.length <= all.length / 2) return;
+    const eg = over[over.length >> 1], plan = bvpPlanCanon(eg.plan);
+    set[k] = 'annual';
+    why.push(`Most of your ${name[k]} premiums are too high to be monthly (for example, ${money(eg.amt)}${plan ? ` for Plan ${plan}` : ''}), so we set them to Annual.`);
+  });
+  ['curr', 'comm'].forEach(k => { if (has(k) && !why.length && set[k] !== 'monthly' && set[k] !== 'row') why.push(`We set ${name[k]} premiums to ${BVP_PREMIUM_MODES[set[k]].label} because of the column name "${state.mappings[PREM_COLS[k]]}".`); });
+  return { ...set, why: why.length ? why.join(' ') + ' Change it if that\'s not right.' : '' };
+}
+
+let _modePresetFor = null, _modeFile = null;
+let _modeTouched = false; // the agent picked a period by hand: a new plan doesn't change it
+['curr', 'comm'].forEach(k => document.getElementById('mode-' + k).addEventListener('change', () => { _modeTouched = true; }));
+// The caps depend on the plan, so check the premiums again when it's picked.
+document.getElementById('file-plan-select').addEventListener('change', () => {
+  if (_modeTouched) return;
+  _modePresetFor = null;
+  updateModeBox();
+});
+function updateModeBox() {
+  const m = state.mappings, modeCol = m['PremiumMode'];
+  // A new file starts from Plan G again, not the plan picked for the last one.
+  if (state.rows !== _modeFile) { _modeFile = state.rows; _modePresetFor = null; document.getElementById('file-plan-select').value = 'G'; }
+  const key = [state.fileName, (state.rows || []).length, m['CurrPremium'], m['CommPremium'], modeCol].join('|');
+  if (key !== _modePresetFor) {
+    _modePresetFor = key;
+    _modeTouched = false;
+    const g = guessPremiumModes();
+    ['curr', 'comm'].forEach(k => {
+      const col = m[PREM_COLS[k]];
+      document.getElementById('mode-row-' + k).style.display = col ? '' : 'none';
+      document.getElementById('mode-col-' + k).textContent = col ? `(your "${col}" column)` : '';
+      const sel = document.getElementById('mode-' + k);
+      sel.innerHTML = (modeCol ? '<option value="row">Use each row\'s payment mode</option>' : '')
+        + Object.entries(BVP_PREMIUM_MODES).map(([v, o]) => `<option value="${v}">${o.label}</option>`).join('');
+      sel.value = g[k];
+    });
+    document.getElementById('mode-note').textContent = g.why;
+  }
+  document.getElementById('mode-hint').textContent = (modeCol ? `If your premiums are all stated the same way no matter how clients pay, choose that instead of the payment mode. Rows with no payment mode are read as monthly. ` : '')
+    + 'Amounts are converted to monthly when you upload.';
+}
+
+// A plan column that doesn't say which plan ("Medicare Supplement"): ask for one.
+function planColumnUnreadable() {
+  const col = state.mappings['PlanType'];
+  if (!col) return false;
+  const vals = (state.rows || []).map(r => String(r[col] ?? '').trim()).filter(Boolean);
+  return vals.length > 0 && vals.filter(v => bvpPlanCanon(v)).length < vals.length / 2;
+}
+function updatePlanBox() {
+  const col = state.mappings['PlanType'], odd = planColumnUnreadable();
+  document.getElementById('plan-box').style.display = !col || odd ? '' : 'none';
+  document.getElementById('plan-q').textContent = odd
+    ? `Your "${col}" column doesn't say which plan letter clients have. Which plan are they on?`
+    : 'Your file has no plan column. Which plan are these clients on?';
 }
 
 async function validateAndUpdate() {
   if (uploadType === 'leads') return validateLeads();
   updateModeBox();
-  document.getElementById('plan-box').style.display = state.mappings['PlanType'] ? 'none' : '';
+  updatePlanBox();
   const missing = REQUIRED_FIELDS.filter(f => !state.mappings[f.key]);
 
   if (missing.length > 0) {
@@ -2012,14 +2109,11 @@ async function _doUpload() {
 
     showParsing(true, 'Building policy records…');
     const badStates = []; // rows whose state isn't a recognized US state / DC
-    // How the file's premiums are paid: the radio choice, used for every row
-    // without its own (readable) payment mode.
-    const fileMode = (document.querySelector('input[name="file-prem-mode"]:checked') || {}).value || 'monthly';
-    const filePlan = document.getElementById('file-plan-select').value || 'G';
-    // Number codes in a Payment Mode column: any 3 or 6 means "months between
-    // payments" (1 = monthly … 12 = annual); otherwise payments per year.
-    const modeNums = (state.rows || []).map(r => String(mapped(r, 'PremiumMode') ?? '').trim()).filter(v => /^\d+$/.test(v));
-    const modeScheme = modeNums.some(v => v === '3' || v === '6') ? 'months' : 'perYear';
+    // How each premium column is stated (see guessPremiumModes).
+    const currMode = document.getElementById('mode-curr').value || 'monthly';
+    const commMode = document.getElementById('mode-comm').value || 'monthly';
+    const modeScheme = rowModeScheme();
+    const oddPlans = planColumnUnreadable();
 
     const policies = (state.rows || []).map((row, i) => {
       const carrier    = resolveCarrier(row);
@@ -2050,16 +2144,18 @@ async function _doUpload() {
 
       // Normalize plan type and look up the correct commission rate schedule
       // No plan column: the plan chosen for the whole file.
-      const planTypeVal    = state.mappings['PlanType'] ? (mapped(row, 'PlanType') || null) : filePlan;
+      // Same when the plan column doesn't name a plan (e.g. "Medicare Supplement").
+      const planTypeVal    = rowPlan(row, oddPlans);
       const plan           = bvpNormalizePlan(planTypeVal);
       const curr_pcts    = buildRateArray(carrier, stateCode, plan, enrollmentType);
       const ren_pcts     = curr_pcts.slice(); // same inputs → same schedule
 
-      // Premiums: the row's payment mode, else the file's; stored MONTHLY.
+      // Premiums are stored MONTHLY; premium_mode is how the client pays.
       const rawMode  = rawOf('PremiumMode');
       const rowMode  = bvpPremiumModeOf(rawMode, modeScheme);
-      if (rawMode && !rowMode) issues.premium_mode = rawMode;
-      const premMode = rowMode || fileMode;
+      if (rawMode && !rowMode && (currMode === 'row' || commMode === 'row')) issues.premium_mode = rawMode;
+      const stated   = currMode === commMode && currMode !== 'row' ? currMode : 'monthly';
+      const premMode = rowMode || (state.mappings['PremiumMode'] ? 'monthly' : stated);
       const commAmt  = bvpReadMoney(mapped(row, 'CommPremium'));
       const currAmt  = bvpReadMoney(mapped(row, 'CurrPremium'));
       if (!(commAmt > 0) && rawOf('CommPremium')) issues.comm_prem = rawOf('CommPremium');
@@ -2082,8 +2178,8 @@ async function _doUpload() {
         enrollment_type: enrollmentType,
         priority,
         calc_priority:   priority,
-        comm_prem:       commAmt > 0 ? bvpToMonthly(commAmt, premMode) : 0,
-        curr_prem:       currAmt > 0 ? bvpToMonthly(currAmt, premMode) : 0,
+        comm_prem:       monthlyPremium(row, 'comm', commMode, modeScheme) || 0,
+        curr_prem:       monthlyPremium(row, 'curr', currMode, modeScheme) || 0,
         premium_mode:    premMode,
         premium_checked: false,
         upload_issues:   Object.keys(issues).length ? issues : null,
@@ -2093,6 +2189,21 @@ async function _doUpload() {
         ren_npv:         null,
       };
     });
+
+    // Before anything is saved: do the monthly premiums make sense?
+    const apart = (a, b) => a > 0 && b > 0 && (a / b >= 2.5 || b / a >= 2.5);
+    const strange = policies.filter(p => bvpPremiumOdd(p.curr_prem, p.plan_type) || bvpPremiumOdd(p.comm_prem, p.plan_type) || apart(p.curr_prem, p.comm_prem));
+    if (strange.length && strange.length >= policies.length * 0.25) {
+      showParsing(false);
+      const eg = strange.slice(0, 3).map(p => `  • current $${p.curr_prem.toFixed(2)} a month, commissionable $${p.comm_prem.toFixed(2)} a month`).join('\n');
+      if (!window.confirm(`${strange.length} of ${policies.length} premiums don't look right for a monthly Medicare Supplement premium:\n\n${eg}\n\nThat usually means a premium column is set to the wrong period (monthly or annual).\n\nOK = save them anyway\nCancel = go back and change it`)) {
+        showValidation('warning', 'Nothing was saved', ['Check the monthly / annual setting for each premium column above, then upload again.']);
+        document.getElementById('mode-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        btnAnalyze.disabled = false;
+        return;
+      }
+      showParsing(true, 'Saving…');
+    }
 
     // Merge into the agent's book (2026-12-04): matched clients are updated,
     // new ones added, and same-carrier clients not in this file are flagged.

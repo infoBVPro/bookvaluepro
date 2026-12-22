@@ -1472,6 +1472,16 @@ function bvpApplyLiveFields(p, asOf = new Date()) {
 // Each item: { field, text }. `field` is the Clients-page field to fix.
 const BVP_PREMIUM_MIN = 25;    // monthly Med Supp premium outside this range is flagged
 const BVP_PREMIUM_MAX = 1000;
+// Cheaper plans have a lower top (2026-12-22): an annual High-Deductible G premium
+// ($540) or Plan N premium ($960) would otherwise pass as a monthly one.
+// Keep in step with bvp_premium_cap() in migration 19.
+const BVP_PREMIUM_CAPS = { 'HD F': 200, 'HD G': 200, 'K': 500, 'N': 600 };
+function bvpPremiumCap(planType) { return BVP_PREMIUM_CAPS[bvpPlanCanon(planType)] || BVP_PREMIUM_MAX; }
+// True when a monthly premium is too low or too high for the client's plan.
+function bvpPremiumOdd(v, planType) {
+  const n = Number(v);
+  return n > 0 && (n < BVP_PREMIUM_MIN || n > bvpPremiumCap(planType));
+}
 
 function bvpClientIssues(p, today = new Date()) {
   const fix = [], check = [];
@@ -1489,9 +1499,9 @@ function bvpClientIssues(p, today = new Date()) {
   if (!(Number(p.comm_prem) > 0)) fix.push({ field: 'comm_prem', text: `Commissionable premium is missing${said('comm_prem')}` });
 
   if (!p.premium_checked) {
-    const odd = v => Number(v) > 0 && (Number(v) < BVP_PREMIUM_MIN || Number(v) > BVP_PREMIUM_MAX);
+    const odd = v => bvpPremiumOdd(v, p.plan_type);
     if (odd(p.curr_prem) || odd(p.comm_prem)) {
-      check.push({ field: 'premium', text: `Premium looks unusual for a monthly Med Supp premium ($${Number(odd(p.curr_prem) ? p.curr_prem : p.comm_prem).toFixed(2)}/mo). It may be quarterly or annual. Correct it, or confirm it's right.` });
+      check.push({ field: 'premium', text: `Premium looks unusual for a monthly ${bvpPlanCanon(p.plan_type) ? 'Plan ' + bvpPlanCanon(p.plan_type) : 'Med Supp'} premium ($${Number(odd(p.curr_prem) ? p.curr_prem : p.comm_prem).toFixed(2)}/mo). It may be quarterly or annual. Correct it, or confirm it's right.` });
     } else if (raw.premium_mode) {
       check.push({ field: 'premium', text: `Payment mode "${raw.premium_mode}" wasn't recognized, so the premium was read as ${(BVP_PREMIUM_MODES[p.premium_mode] || BVP_PREMIUM_MODES.monthly).label.toLowerCase()}. Check it, or confirm it's right.` });
     }
