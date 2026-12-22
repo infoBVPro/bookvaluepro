@@ -117,6 +117,9 @@ header {
   padding: 8px 0;
 }
 
+.user-sub { font-size: 11.5px; color: var(--accent-2); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }
+.account-card { background: #fff; border: 1px solid var(--cream-2); border-radius: 10px; padding: 14px 20px; font-size: 13px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 14px; }
+.account-card b { font-weight: 500; color: var(--ink); }
 .user-list::-webkit-scrollbar { width: 4px; }
 .user-list::-webkit-scrollbar-track { background: transparent; }
 .user-list::-webkit-scrollbar-thumb { background: rgba(61,162,114,0.2); border-radius: 2px; }
@@ -514,7 +517,7 @@ body { padding-left: 64px; }
       <div class="panel-title">All Users</div>
       <div class="search-wrap">
         <span class="search-icon">⌕</span>
-        <input type="text" id="user-search" placeholder="Filter by email…" oninput="filterUsers()">
+        <input type="text" id="user-search" placeholder="Filter by name, email or agency…" aria-label="Filter users" oninput="filterUsers()">
       </div>
       <div class="user-count" id="user-count">Loading…</div>
     </div>
@@ -581,83 +584,72 @@ let adminSession = null;
 })();
 
 // ── LOAD ALL USERS ────────────────────────────────────────────
-async function loadUsers() {
-  const { data: books, error } = await bvp
-    .from('books')
-    .select('id, agent_id, agent_email, file_name, version_name, policy_count, uploaded_at, is_active')
-    .order('uploaded_at', { ascending: false });
+// Straight from Supabase's own user list (auth.users) through the admin-only
+// database function bvp_admin_users() (migration 15), so everyone with an
+// account shows, including people who haven't uploaded a book yet.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const fmtDay = d => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
 
-  if (error) {
-    showToast('Failed to load users: ' + error.message, 'error');
+function showListError(msg) {
+  document.getElementById('user-count').textContent = 'Not loaded';
+  document.getElementById('user-list').innerHTML = `<div class="list-loading">${esc(msg)}<br><br><button class="btn-signout" onclick="loadUsers()">Try again</button></div>`;
+}
+
+async function loadUsers() {
+  document.getElementById('user-count').textContent = 'Loading…';
+  let rows;
+  try {
+    rows = await _bvpFetchAllRows(opts => bvp.rpc('bvp_admin_users', {}, opts), 'user_id');
+  } catch (e) {
+    console.error('bvp_admin_users:', e);
+    const missing = e && (e.code === 'PGRST202' || e.code === '42883');
+    showListError(missing ? 'The user list needs a one-time database update. Run bvp_admin_users_migration_15.sql in Supabase.'
+      : `The user list couldn't be loaded: ${(e && e.message) || 'unknown error'}`);
     return;
   }
 
-  // Group by agent_id, picking up agent_email wherever it exists
-  const byAgent = {};
-  (books || []).forEach(b => {
-    if (!byAgent[b.agent_id]) {
-      byAgent[b.agent_id] = { agent_id: b.agent_id, books: [], email: b.agent_email || null };
-    }
-    byAgent[b.agent_id].books.push(b);
-    // If any book for this agent has an email, use it
-    if (b.agent_email && !byAgent[b.agent_id].email) {
-      byAgent[b.agent_id].email = b.agent_email;
-    }
-  });
-
-  allUsers = Object.values(byAgent).map(u => {
-    const activeBook = u.books.find(b => b.is_active) || u.books[0];
+  allUsers = rows.map(u => {
+    const books = u.books || [];
+    const activeBook = books.find(b => b.is_active) || books[0] || null;
     return {
-      agent_id:     u.agent_id,
-      email:        u.email || u.agent_id,
-      books:        u.books,
+      ...u,
+      agent_id:     u.user_id,
+      email:        u.email || u.user_id,
+      books,
       active_book:  activeBook,
-      policy_count: activeBook ? activeBook.policy_count : 0,
+      policy_count: activeBook ? (activeBook.policy_count || 0) : 0,
       last_upload:  activeBook ? activeBook.uploaded_at : null,
-      book_count:   u.books.length,
+      book_count:   books.length,
     };
   });
-
-  // Always show the admin's own email correctly
-  allUsers.forEach(u => {
-    if (u.agent_id === adminSession.user.id) {
-      u.email = adminSession.user.email;
-    }
-  });
-
-  allUsers.sort((a, b) => new Date(b.last_upload || 0) - new Date(a.last_upload || 0));
-  filteredUsers = [...allUsers];
-  renderUserList();
+  // Most recently active first.
+  const seen = u => new Date(u.last_sign_in_at || u.created_at || 0);
+  allUsers.sort((a, b) => seen(b) - seen(a));
+  filterUsers();
 }
 
 // ── RENDER USER LIST ──────────────────────────────────────────
 function renderUserList() {
   const list = document.getElementById('user-list');
-  const count = document.getElementById('user-count');
-
-  count.textContent = `${filteredUsers.length} of ${allUsers.length} user${allUsers.length !== 1 ? 's' : ''}`;
+  document.getElementById('user-count').textContent = `${filteredUsers.length} of ${allUsers.length} user${allUsers.length !== 1 ? 's' : ''}`;
 
   if (filteredUsers.length === 0) {
-    list.innerHTML = '<div class="list-loading">No users match that search</div>';
+    list.innerHTML = `<div class="list-loading">${allUsers.length ? 'No users match that search' : 'No users yet'}</div>`;
     return;
   }
 
   list.innerHTML = filteredUsers.map(u => {
     const isActive = selectedUser && selectedUser.agent_id === u.agent_id;
-    const uploadDate = u.last_upload ? new Date(u.last_upload).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
-    const shortId = u.agent_id.slice(0, 8) + '…';
-    const displayEmail = u.email !== u.agent_id ? u.email : shortId;
-
     return `
       <div class="user-row${isActive ? ' active' : ''}" onclick="selectUser('${u.agent_id}')">
-        <div class="user-email">${displayEmail}</div>
+        <div class="user-email">${esc(u.full_name || u.email)}</div>
+        ${u.full_name ? `<div class="user-sub">${esc(u.email)}</div>` : ''}
         <div class="user-meta">
           ${u.active_book
-            ? `<span class="user-tag">${u.policy_count} policies</span>
-               <span class="user-tag">${u.book_count} book${u.book_count !== 1 ? 's' : ''}</span>
-               ${uploadDate ? `<span class="user-tag">${uploadDate}</span>` : ''}`
-            : `<span class="user-tag no-book">No book</span>`
-          }
+            ? `<span class="user-tag">${u.policy_count.toLocaleString()} policies</span>`
+            : `<span class="user-tag no-book">No book</span>`}
+          ${u.agency_name ? `<span class="user-tag">${esc(u.agency_name)}</span>` : ''}
+          <span class="user-tag">${u.last_sign_in_at ? 'Signed in ' + fmtDay(u.last_sign_in_at) : 'Never signed in'}</span>
         </div>
       </div>`;
   }).join('');
@@ -667,7 +659,7 @@ function renderUserList() {
 function filterUsers() {
   const q = document.getElementById('user-search').value.trim().toLowerCase();
   filteredUsers = q
-    ? allUsers.filter(u => u.email.toLowerCase().includes(q) || u.agent_id.toLowerCase().includes(q))
+    ? allUsers.filter(u => [u.email, u.full_name, u.agency_name, u.agent_id].some(v => String(v || '').toLowerCase().includes(q)))
     : [...allUsers];
   renderUserList();
 }
@@ -696,12 +688,17 @@ async function selectUser(agentId) {
   const activeBook = selectedUser.active_book;
   let policies = [];
   if (activeBook) {
-    const { data, error } = await bvp
-      .from('policies')
-      .select('*')
-      .eq('book_id', activeBook.id);
-    if (!error) policies = data || [];
+    try {
+      // Every policy in the book, in pages (a single request stops at 1,000 rows).
+      policies = await _bvpFetchAllRows(opts => bvp.rpc('bvp_admin_book_policies', { p_book: activeBook.id }, opts));
+    } catch (e) {
+      console.error('bvp_admin_book_policies:', e);
+      if (selectedUser && selectedUser.agent_id === agentId)
+        content.innerHTML = `<div class="account-card">This user's book couldn't be loaded: ${esc((e && e.message) || 'unknown error')}</div>`;
+      return;
+    }
   }
+  if (!selectedUser || selectedUser.agent_id !== agentId) return;   // another user was picked meanwhile
 
   renderDetail(selectedUser, policies);
 }
@@ -711,6 +708,7 @@ function renderDetail(user, policies) {
   const content = document.getElementById('detail-content');
   const shortId = user.agent_id.slice(0, 8) + '…';
   const displayEmail = user.email !== user.agent_id ? user.email : `User ${shortId}`;
+  const plan = { admin: 'Site admin', beta: 'Beta tester', individual_monthly: 'Individual (monthly)', individual_annual: 'Individual (annual)', agency: 'Agency plan', open_beta: 'Open beta', none: 'No plan' }[user.plan] || user.plan;
   const hasBook = !!user.active_book;
 
   // ── Compute stats from policies ──────────────────────────────
@@ -722,9 +720,9 @@ function renderDetail(user, policies) {
   const p3 = policies.filter(p => p.priority === 3).length;
   const overrides = policies.filter(p => p.priority_override !== null).length;
 
-  // Financial
-  const totalCommPrem = policies.reduce((s, p) => s + (parseFloat(p.comm_prem) || 0), 0);
-  const totalCurrPrem = policies.reduce((s, p) => s + (parseFloat(p.curr_prem) || 0), 0);
+  // Financial. comm_prem and curr_prem are always stored MONTHLY, so × 12 for annual.
+  const totalCommPrem = policies.reduce((s, p) => s + (parseFloat(p.comm_prem) || 0), 0) * 12;
+  const totalCurrPrem = policies.reduce((s, p) => s + (parseFloat(p.curr_prem) || 0), 0) * 12;
   const avgPrem = totalPolicies > 0 ? totalCurrPrem / totalPolicies : 0;
   const totalCurrNPV = policies.reduce((s, p) => s + (parseFloat(p.curr_npv) || 0), 0);
   const totalRenNPV  = policies.reduce((s, p) => s + (parseFloat(p.ren_npv) || 0), 0);
@@ -772,8 +770,8 @@ function renderDetail(user, policies) {
     const date = b.uploaded_at ? new Date(b.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
     return `
       <tr>
-        <td>${b.version_name || b.file_name || '—'}</td>
-        <td>${b.file_name || '—'}</td>
+        <td>${esc(b.version_name || b.file_name || '—')}</td>
+        <td>${esc(b.file_name || '—')}</td>
         <td style="font-family:var(--mono)">${(b.policy_count || 0).toLocaleString()}</td>
         <td>${date}</td>
         <td>${b.is_active ? '<span class="active-chip">Active</span>' : '<span style="color:var(--ink-3);font-size:12px;">Archived</span>'}</td>
@@ -790,16 +788,26 @@ function renderDetail(user, policies) {
     <!-- Header -->
     <div class="detail-header">
       <div>
-        <div class="detail-email">${displayEmail}</div>
+        <div class="detail-email">${esc(user.full_name || displayEmail)}</div>
+        ${user.full_name ? `<div style="font-size:13px;color:var(--ink-3);">${esc(displayEmail)}</div>` : ''}
         <div class="detail-uid">
           <span>${user.agent_id}</span>
           <button class="copy-btn" id="copy-uid-btn" onclick="copyUID('${user.agent_id}')">Copy ID</button>
         </div>
       </div>
       <div class="action-row">
-        <button class="btn-warning" onclick="confirmAction('reset', '${user.agent_id}', '${displayEmail.replace(/'/g,"\\'")}')">🔄 Reset to Upload</button>
-        <button class="btn-danger" onclick="confirmAction('delete', '${user.agent_id}', '${displayEmail.replace(/'/g,"\\'")}')">🗑 Delete All Data</button>
+        <button class="btn-warning" onclick="confirmAction('reset', '${user.agent_id}')">🔄 Reset to Upload</button>
+        <button class="btn-danger" onclick="confirmAction('delete', '${user.agent_id}')">🗑 Delete All Data</button>
       </div>
+    </div>
+
+    <div class="account-card">
+      <span>Joined <b>${fmtDay(user.created_at) || '—'}</b></span>
+      <span>Last sign-in <b>${fmtDay(user.last_sign_in_at) || 'Never'}</b></span>
+      <span>Email confirmed <b>${user.email_confirmed_at ? 'Yes' : 'No'}</b></span>
+      <span>Access <b>${esc(plan)}</b></span>
+      ${user.agency_name ? `<span>Agency <b>${esc(user.agency_name)}</b> (${esc(user.agency_role)})</span>` : ''}
+      <span>Leads <b>${(user.lead_count || 0).toLocaleString()}</b></span>
     </div>
 
     ${!hasBook ? `<div style="background:#fff;border:1px solid var(--cream-2);border-radius:10px;padding:20px;color:var(--ink-3);font-size:13px;">This user has no uploaded book yet.</div>` : ''}
@@ -864,11 +872,11 @@ function renderDetail(user, policies) {
       </div>
       <div class="stat-card">
         <div class="stat-val">${fmtDollar(totalCommPrem)}</div>
-        <div class="stat-label">Total commissionable premium</div>
+        <div class="stat-label">Total annual commissionable premium</div>
       </div>
       <div class="stat-card">
         <div class="stat-val">${fmtDollar(avgPrem)}</div>
-        <div class="stat-label">Avg premium per policy</div>
+        <div class="stat-label">Avg annual premium per policy</div>
       </div>
       <div class="stat-card">
         <div class="stat-val green">${npvLift >= 0 ? '+' : ''}${fmtDollar(npvLift)}</div>
@@ -884,7 +892,7 @@ function renderDetail(user, policies) {
         <div class="breakdown-title">By Carrier</div>
         ${carrierRows.slice(0,8).map(([k,v]) => `
           <div class="breakdown-row">
-            <span class="breakdown-key">${k}</span>
+            <span class="breakdown-key">${esc(k)}</span>
             <span class="breakdown-val">${fmt(v)}</span>
           </div>
           <div class="breakdown-bar-wrap"><div class="breakdown-bar" style="width:${Math.round(v/maxCarrier*100)}%"></div></div>
@@ -896,7 +904,7 @@ function renderDetail(user, policies) {
         <div class="breakdown-title">By Plan</div>
         ${planRows.slice(0,8).map(([k,v]) => `
           <div class="breakdown-row">
-            <span class="breakdown-key">${k || 'Unknown'}</span>
+            <span class="breakdown-key">${esc(k || 'Unknown')}</span>
             <span class="breakdown-val">${fmt(v)}</span>
           </div>
           <div class="breakdown-bar-wrap"><div class="breakdown-bar" style="width:${Math.round(v/maxPlan*100)}%"></div></div>
@@ -908,7 +916,7 @@ function renderDetail(user, policies) {
         <div class="breakdown-title">By State</div>
         ${stateRows.slice(0,10).map(([k,v]) => `
           <div class="breakdown-row">
-            <span class="breakdown-key">${k}</span>
+            <span class="breakdown-key">${esc(k)}</span>
             <span class="breakdown-val">${fmt(v)}</span>
           </div>
         `).join('')}
@@ -957,7 +965,8 @@ function copyUID(uid) {
 // ── CONFIRM MODAL ─────────────────────────────────────────────
 let pendingAction = null;
 
-function confirmAction(type, agentId, email) {
+function confirmAction(type, agentId) {
+  const email = esc((allUsers.find(u => u.agent_id === agentId) || {}).email || agentId);
   pendingAction = { type, agentId };
   const modal = document.getElementById('confirm-modal');
   const title = document.getElementById('modal-title');
@@ -990,23 +999,11 @@ async function executeAction() {
   const { agentId } = pendingAction; // capture before closeModal clears it
   closeModal();
 
-  console.log("BVP Delete: agentId =", agentId);
   showToast('Deleting data…', '');
 
-  // 1. Delete all policies for all books belonging to this agent
-  const { data: books, error: bse } = await bvp.from('books').select('id').eq('agent_id', agentId);
-  console.log("BVP Delete: books found:", books, "error:", bse);
-  if (books && books.length > 0) {
-    const bookIds = books.map(b => b.id);
-    const { error: pe } = await bvp.from('policies').delete().in('book_id', bookIds);
-    console.log("BVP Delete: policies delete error:", pe);
-    if (pe) { showToast('Error deleting policies: ' + pe.message, 'error'); return; }
-  }
-
-  // 2. Delete all books
-  const { error: be } = await bvp.from('books').delete().eq('agent_id', agentId);
-  console.log("BVP Delete: books delete error:", be);
-  if (be) { showToast('Error deleting books: ' + be.message, 'error'); return; }
+  // One step in the database: all of this person's books and policies, or nothing.
+  const { error } = await bvp.rpc('bvp_admin_delete_books', { p_user: agentId });
+  if (error) { showToast('Nothing was deleted: ' + error.message, 'error'); return; }
 
   showToast('✓ All data deleted for this user', 'success');
 
@@ -1022,8 +1019,10 @@ async function executeAction() {
   renderUserList();
 
   // Re-render the detail panel to reflect empty state
-  selectedUser = allUsers.find(u => u.agent_id === agentId);
-  renderDetail(selectedUser, []);
+  if (selectedUser && selectedUser.agent_id === agentId) {
+    selectedUser = allUsers.find(u => u.agent_id === agentId);
+    renderDetail(selectedUser, []);
+  }
 }
 
 // ── TOAST ─────────────────────────────────────────────────────
