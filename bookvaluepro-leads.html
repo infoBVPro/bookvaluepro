@@ -24,6 +24,10 @@
   --sans: 'DM Sans', sans-serif;
   --serif: 'DM Serif Display', serif;
   --mono: 'DM Mono', monospace;
+  /* used by the email / call script windows */
+  --ink:#0f1214; --ink-2:#3a3f45; --ink-3:#7a8290; --cream:#f7f4ef; --cream-2:#ede9e2;
+  --accent:#1a5c3e; --accent-2:#2a8558; --accent-l:#e8f5ee;
+  --gold:#c8943a; --gold-l:#fdf4e7; --gold-2:#a97830; --blue:#1e4fa8; --blue-l:#e8eefb; --blue-2:#163b80;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: var(--sans); color: var(--text); background: var(--light-bg); overflow-x: hidden; }
@@ -231,6 +235,146 @@ td { padding: 12px 16px; vertical-align: middle; }
 body { padding-left: 64px; }
 @media (max-width: 640px) { .bvp-sidenav.expanded { width: 200px; } }
 @media (max-width: 900px) { .stage-summary { grid-template-columns: repeat(3,1fr); } .field-grid { grid-template-columns: 1fr; } }
+/* ── VIEWS: All leads / Follow-up (Lead Outreach merged in 2026-12-22) ── */
+.view-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 1.25rem; }
+.view-tab { font: 600 14px var(--sans); color: var(--text-muted); background: none; border: none; border-bottom: 3px solid transparent; padding: 10px 16px; margin-bottom: -1px; cursor: pointer; }
+.view-tab:hover { color: var(--forest); }
+.view-tab[aria-selected="true"] { color: var(--forest); border-bottom-color: var(--emerald); }
+.view-tab .n { font: 500 11px var(--mono); background: var(--mist); color: var(--forest); border-radius: 10px; padding: 2px 8px; margin-left: 7px; }
+.fu-group { background: var(--white); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 12px; overflow: hidden; }
+.fu-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px 20px; background: none; border: none; cursor: pointer; font-family: var(--sans); text-align: left; flex-wrap: wrap; }
+.fu-head:hover { background: var(--light-bg); }
+.fu-name { font-family: var(--serif); font-size: 20px; color: var(--deep); min-width: 110px; }
+.fu-chev { margin-left: auto; color: var(--slate); transition: transform .2s; }
+.fu-head[aria-expanded="true"] .fu-chev { transform: rotate(180deg); }
+.fu-body { overflow-x: auto; border-top: 1px solid var(--border); }
+.fu-body th { cursor: default; }
+.fu-body th:hover { color: var(--slate); }
+.fu-body td { white-space: nowrap; }
+.fu-note { padding: 28px 20px; text-align: center; color: var(--text-muted); font-size: 13.5px; background: var(--white); border: 1px solid var(--border); border-radius: 14px; }
+.fu-due { color: #b02a2a; font-weight: 600; }
+.stage-pill-btn { font: 500 11px var(--sans); padding: 4px 10px; border-radius: 14px; border: 1px solid var(--border); background: white; color: var(--text); cursor: pointer; white-space: nowrap; }
+.stage-pill-btn:hover { border-color: var(--emerald); color: var(--forest); }
+.panel-section .row-actions .btn-row-action { font-size: 13px; padding: 8px 14px; }
+
+/* ── AI MODAL SHARED ── */
+.ai-overlay {
+  position:fixed; inset:0; background:rgba(10,18,12,.55);
+  backdrop-filter:blur(3px); z-index:300;
+  display:flex; align-items:center; justify-content:center;
+  opacity:0; pointer-events:none; transition:opacity .2s;
+}
+.ai-overlay.open { opacity:1; pointer-events:auto; }
+.ai-modal {
+  background:white; border-radius:16px; width:680px; max-width:94vw;
+  max-height:88vh; display:flex; flex-direction:column;
+  box-shadow:0 24px 64px rgba(0,0,0,.22);
+  transform:translateY(16px) scale(.98); transition:transform .22s;
+}
+.ai-overlay.open .ai-modal { transform:translateY(0) scale(1); }
+.ai-modal-header {
+  padding:20px 24px 16px; border-bottom:1px solid var(--cream-2);
+  display:flex; align-items:flex-start; justify-content:space-between;
+  flex-shrink:0;
+}
+.ai-modal-title { font-family:var(--serif); font-size:22px; color:var(--ink); line-height:1.2; }
+.ai-modal-sub { font-size:12px; color:var(--ink-3); margin-top:3px; }
+.ai-modal-close {
+  width:30px; height:30px; border-radius:50%; border:none;
+  background:var(--cream); color:var(--ink-3); cursor:pointer;
+  font-size:16px; display:flex; align-items:center; justify-content:center;
+  transition:all .15s; flex-shrink:0; margin-left:12px;
+}
+.ai-modal-close:hover { background:var(--cream-2); color:var(--ink); }
+.ai-modal-body { padding:20px 24px; overflow-y:auto; flex:1; }
+.ai-modal-footer {
+  padding:14px 24px; border-top:1px solid var(--cream-2);
+  display:flex; align-items:center; justify-content:space-between;
+  gap:12px; flex-shrink:0; flex-wrap:wrap;
+}
+
+/* ── AI LOADING SHIMMER ── */
+.ai-generating {
+  display:flex; flex-direction:column; align-items:center;
+  justify-content:center; padding:48px 20px; gap:14px;
+}
+.ai-spinner {
+  width:36px; height:36px; border:3px solid var(--cream-2);
+  border-top-color:var(--accent-2); border-radius:50%;
+  animation:spin .7s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ai-gen-label { font-size:13px; color:var(--ink-3); font-style:italic; }
+
+/* ── EMAIL MODAL ── */
+
+.email-panel { display:none; }
+.email-panel.active { display:block; }
+.email-subject-row {
+  display:flex; align-items:center; gap:10px;
+  background:var(--cream); border:1px solid var(--cream-2);
+  border-radius:8px; padding:10px 14px; margin-bottom:10px;
+}
+.email-subject-label { font-size:11px; font-family:var(--mono); color:var(--ink-3); text-transform:uppercase; letter-spacing:.08em; flex-shrink:0; }
+.email-subject-val { font-size:13px; color:var(--ink); font-weight:500; flex:1; }
+.email-body-area {
+  width:100%; border:1px solid var(--cream-2); border-radius:10px;
+  padding:14px; font-family:var(--sans); font-size:13px; color:var(--ink);
+  line-height:1.7; resize:vertical; min-height:220px;
+  background:var(--cream); outline:none;
+  transition:border-color .15s;
+}
+.email-body-area:focus { border-color:var(--accent-2); background:white; }
+
+/* ── CALL SCRIPT MODAL ── */
+.script-section { margin-bottom:20px; }
+.script-section-label {
+  font-size:10px; font-family:var(--mono); letter-spacing:.1em;
+  text-transform:uppercase; color:var(--ink-3); margin-bottom:8px;
+  display:flex; align-items:center; gap:8px;
+}
+.script-section-label::after { content:''; flex:1; height:1px; background:var(--cream-2); }
+.script-block {
+  background:var(--cream); border-radius:10px; padding:14px 16px;
+  font-size:13px; color:var(--ink-2); line-height:1.75;
+  border-left:3px solid var(--accent-l);
+}
+.script-block.opener { border-left-color:var(--accent-2); }
+.script-block.value { border-left-color:var(--blue); }
+.script-block.objection { border-left-color:var(--gold); }
+.script-block.close { border-left-color:var(--accent-2); }
+.script-tag {
+  display:inline-block; font-size:10px; font-family:var(--mono);
+  text-transform:uppercase; letter-spacing:.06em; padding:1px 7px;
+  border-radius:4px; margin-bottom:6px;
+}
+.script-tag.opener { background:var(--accent-l); color:var(--accent); }
+.script-tag.value { background:var(--blue-l); color:var(--blue-2); }
+.script-tag.objection { background:var(--gold-l); color:var(--gold-2); }
+.script-tag.close { background:var(--accent-l); color:var(--accent); }
+.client-info-strip {
+  display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; padding-bottom:16px;
+  border-bottom:1px solid var(--cream-2);
+}
+.cis-chip {
+  font-size:11px; font-family:var(--mono); padding:3px 10px;
+  background:var(--cream); border:1px solid var(--cream-2);
+  border-radius:6px; color:var(--ink-2);
+}
+.cis-chip strong { color:var(--ink); }
+
+/* ── ROW ACTION BUTTONS ── */
+.row-actions { display:flex; align-items:center; gap:6px; }
+.btn-row-action {
+  font-size:11px; font-family:var(--sans); font-weight:500;
+  padding:4px 10px; border-radius:6px; border:none; cursor:pointer;
+  transition:all .15s; display:flex; align-items:center; gap:4px; white-space:nowrap;
+}
+.btn-email-row { background:var(--accent-l); color:var(--accent); }
+.btn-email-row:hover { background:var(--accent-2); color:white; }
+.btn-script-row { background:var(--blue-l); color:var(--blue-2); }
+.btn-script-row:hover { background:var(--blue); color:white; }
+
 /* Import leads (2026-12-04) */
 .btn-import { display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 10px; border: 1.5px solid var(--border, #dde8e2); background: white; color: var(--forest, #1a5c3a); font-size: 13.5px; font-weight: 600; text-decoration: none; font-family: inherit; }
 .btn-import:hover { border-color: var(--emerald, #3da272); }
@@ -248,7 +392,6 @@ body { padding-left: 64px; }
     <a href="bookvaluepro-clients.html" class="bvp-sidenav-item"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3.3 2.5-5.5 5.5-5.5s5.5 2.2 5.5 5.5"/><circle cx="17" cy="8.5" r="2.4"/><path d="M15.5 14.7c2.6.3 4.5 2.3 4.5 5.3"/></svg></span><span class="bvp-sidenav-label">Clients</span></a>
     <a href="bookvaluepro-outreach.html" class="bvp-sidenav-item"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 00-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0014.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg></span><span class="bvp-sidenav-label">Renewal Outreach</span></a>
     <div class="bvp-sidenav-item active"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6"/><path d="M18 8v6M21 11h-6"/></svg></span><span class="bvp-sidenav-label">Leads</span></div>
-    <a href="bookvaluepro-lead-outreach.html" class="bvp-sidenav-item"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4 18-7z"/></svg></span><span class="bvp-sidenav-label">Lead Outreach</span></a>
     <a href="bookvaluepro-commissions.html" class="bvp-sidenav-item"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 9.2c0-1.4-1.3-2.2-3-2.2s-3 .9-3 2.2c0 1.4 1.3 1.8 3 2.2 1.7.4 3 1 3 2.4 0 1.3-1.3 2.2-3 2.2s-3-.8-3-2.2"/></svg></span><span class="bvp-sidenav-label">Commissions</span></a>
     <a href="bookvaluepro-uw-assistant.html" class="bvp-sidenav-item"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 14l2 2 4-4"/></svg></span><span class="bvp-sidenav-label">Underwriting Assistant</span></a>
   <a href="bookvaluepro-household-discount.html" class="bvp-sidenav-item"><span class="bvp-sidenav-node"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg></span><span class="bvp-sidenav-label">Household Discount</span></a>
@@ -271,7 +414,7 @@ body { padding-left: 64px; }
   <div class="page-header">
     <div>
       <div class="page-title">Leads</div>
-      <div class="page-sub">Your prospect pipeline — track leads from first contact through close</div>
+      <div class="page-sub">Your prospect pipeline — track leads and follow up from first contact through close</div>
     </div>
     <div class="header-right-group">
       <div class="lead-count" id="lead-count">— leads</div>
@@ -284,6 +427,12 @@ body { padding-left: 64px; }
         New lead
       </button>
     </div>
+  </div>
+
+  <!-- VIEWS -->
+  <div class="view-tabs" role="tablist" aria-label="Leads views">
+    <button type="button" class="view-tab" role="tab" id="tab-all" aria-controls="view-all" onclick="setView('all')">All leads<span class="n" id="n-all">0</span></button>
+    <button type="button" class="view-tab" role="tab" id="tab-followup" aria-controls="view-followup" onclick="setView('followup')">Follow-up<span class="n" id="n-followup">0</span></button>
   </div>
 
   <!-- PIPELINE SUMMARY -->
@@ -314,8 +463,11 @@ body { padding-left: 64px; }
     </div>
   </div>
 
+  <!-- FOLLOW-UP: open leads by stage, longest since last contact first -->
+  <div id="view-followup" role="tabpanel" aria-labelledby="tab-followup" style="display:none;"></div>
+
   <!-- TABLE -->
-  <div class="table-wrap">
+  <div class="table-wrap" id="view-all" role="tabpanel" aria-labelledby="tab-all">
     <div id="loading-state" class="loading-state">
       <div>⏳</div>
       <div>Loading your leads...</div>
@@ -404,6 +556,63 @@ body { padding-left: 64px; }
   </div>
 </div>
 
+<!-- ── EMAIL DRAFT MODAL ── -->
+<div class="ai-overlay" id="email-overlay" onclick="closeEmailModal(event)">
+  <div class="ai-modal" id="email-modal">
+    <div class="ai-modal-header">
+      <div>
+        <div class="ai-modal-title" id="email-modal-title">Draft Outreach Email</div>
+        <div class="ai-modal-sub" id="email-modal-sub">AI-generated · edit before sending</div>
+      </div>
+      <button class="ai-modal-close" onclick="closeEmailModal()">✕</button>
+    </div>
+    <div class="ai-modal-body" id="email-modal-body">
+      <div class="ai-generating" id="email-generating">
+        <div class="ai-spinner"></div>
+        <div class="ai-gen-label">Drafting personalized email...</div>
+      </div>
+      <div id="email-panels"></div>
+    </div>
+    <div class="ai-modal-footer">
+      <div style="font-size:11px;color:var(--ink-3)">✦ AI-generated — review before sending</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn-clear" onclick="closeEmailModal()">Close</button>
+        <button class="btn-primary" id="email-copy-btn" onclick="copyCurrentEmail()" style="display:none">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+          Copy email
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── CALL SCRIPT MODAL ── -->
+<div class="ai-overlay" id="script-overlay" onclick="closeScriptModal(event)">
+  <div class="ai-modal" id="script-modal">
+    <div class="ai-modal-header">
+      <div>
+        <div class="ai-modal-title" id="script-modal-title">Call Script</div>
+        <div class="ai-modal-sub" id="script-modal-sub">AI-generated talking points</div>
+      </div>
+      <button class="ai-modal-close" onclick="closeScriptModal()">✕</button>
+    </div>
+    <div class="ai-modal-body" id="script-modal-body">
+      <div class="ai-generating" id="script-generating">
+        <div class="ai-spinner"></div>
+        <div class="ai-gen-label">Building your call script...</div>
+      </div>
+      <div id="script-content" style="display:none"></div>
+    </div>
+    <div class="ai-modal-footer">
+      <div style="font-size:11px;color:var(--ink-3)">✦ AI-generated — personalize as needed</div>
+      <button class="btn-primary" id="script-copy-btn" onclick="copyScript()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+        Copy script
+      </button>
+    </div>
+  </div>
+</div>
+
 <div class="copy-toast" id="copy-toast">Saved ✓</div>
 
 <script>
@@ -415,6 +624,8 @@ let sortDir  = 'desc';
 let activeLead = null;
 let editMode = false;
 let bvpSession = null;
+let view = new URLSearchParams(location.search).get('view') === 'followup' ? 'followup' : 'all';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 // ── INIT ──────────────────────────────────────────────────────────────
 (async () => {
@@ -423,6 +634,11 @@ let bvpSession = null;
   bvpSetAdminNavVisible(bvpSession.user.email);
   document.getElementById('agent-name').textContent = bvpSession.user.email;
 
+  setView(view);
+  // Book chip in the header (leads don't depend on an uploaded book)
+  bvpGetActiveBook(bvpSession.user.id).then(b => {
+    document.getElementById('book-name').textContent = b ? (b.policy_count || 0).toLocaleString() + ' clients' : 'No book uploaded';
+  }).catch(() => {});
   await loadLeads();
 })();
 
@@ -504,6 +720,7 @@ function applyFilters() {
   });
 
   renderTable();
+  renderFollowUp();
 }
 
 function sortBy(col) {
@@ -544,16 +761,227 @@ function renderTable() {
 
   tbody.innerHTML = filtered.map(l => `
     <tr onclick="openPanel('${l.id}')">
-      <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${l.name || 'Unnamed lead'}</span></td>
+      <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${esc(l.name || 'Unnamed lead')}</span></td>
       <td>${stageBadge(l.stage)}</td>
-      <td>${l.source ? `<span class="source-tag">${l.source}</span>` : '—'}</td>
-      <td>${l.state || '—'}</td>
+      <td>${l.source ? `<span class="source-tag">${esc(l.source)}</span>` : '—'}</td>
+      <td>${esc(l.state || '—')}</td>
       <td class="mono">${l.estimated_premium != null ? '$' + Number(l.estimated_premium).toFixed(2) + '/mo' : '—'}</td>
       <td>${l.next_follow_up ? formatDate(l.next_follow_up) : '—'}</td>
       <td>${staleCell(l)}</td>
       <td class="contact-cell">${contactCell(l)}</td>
     </tr>
   `).join('');
+}
+
+// ── VIEWS ─────────────────────────────────────────────────────────────
+function setView(v) {
+  view = v;
+  ['all', 'followup'].forEach(k => {
+    document.getElementById('view-' + k).style.display = k === v ? '' : 'none';
+    document.getElementById('tab-' + k).setAttribute('aria-selected', String(k === v));
+  });
+  const url = new URL(location.href);
+  if (v === 'followup') url.searchParams.set('view', v); else url.searchParams.delete('view');
+  history.replaceState(null, '', url);
+}
+
+// ── FOLLOW-UP VIEW ────────────────────────────────────────────────────
+// Uses the same leads and the same filters as the table above.
+const OPEN_STAGES = ['new', 'contacted', 'quoted'];
+const NEXT_STAGE = { new: 'contacted', contacted: 'quoted' };
+const closedGroups = new Set();
+const isOpenLead = l => l.stage !== 'won' && l.stage !== 'lost';
+
+function renderFollowUp() {
+  document.getElementById('n-all').textContent = allLeads.length;
+  document.getElementById('n-followup').textContent = allLeads.filter(isOpenLead).length;
+  const el = document.getElementById('view-followup');
+  const open = filtered.filter(isOpenLead);
+  if (!open.length) {
+    const stage = document.getElementById('filter-stage').value;
+    el.innerHTML = `<div class="fu-note">${!allLeads.some(isOpenLead) ? 'No open leads to follow up with. Add one with "New lead" or upload a file with "Import leads".'
+      : stage === 'won' || stage === 'lost' ? 'Follow-up shows open leads only. Won and lost leads are under All leads.' : 'No open leads match your filters.'}</div>`;
+    return;
+  }
+  const now = new Date(), today = new Date(now.getTime() - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  el.innerHTML = OPEN_STAGES.map(s => {
+    const rows = open.filter(l => l.stage === s).sort((a, b) => (b.staleDays ?? 0) - (a.staleDays ?? 0));
+    if (!rows.length) return '';
+    const stale = rows.filter(l => (l.staleDays ?? 0) >= 7).length, shown = !closedGroups.has(s);
+    return `<div class="fu-group">
+      <button type="button" class="fu-head" aria-expanded="${shown}" onclick="toggleGroup('${s}')">
+        <span class="fu-name">${BVP_LEAD_STAGE_LABELS[s]}</span>
+        <span class="stage-badge ${s}">${rows.length} lead${rows.length === 1 ? '' : 's'}</span>
+        ${stale ? `<span class="stale-flag">⚠ ${stale} not contacted in 7+ days</span>` : ''}
+        <span class="fu-chev" aria-hidden="true">▾</span>
+      </button>
+      ${shown ? `<div class="fu-body"><table><thead><tr><th>Lead</th><th>Source</th><th>State</th><th>Est. Premium</th><th>Next Follow-up</th><th>Last Contact</th><th>Contact</th><th>Actions</th></tr></thead><tbody>${rows.map(l => `
+        <tr onclick="openPanel('${l.id}')">
+          <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${esc(l.name || 'Unnamed lead')}</span></td>
+          <td>${l.source ? `<span class="source-tag">${esc(l.source)}</span>` : '—'}</td>
+          <td>${esc(l.state || '—')}</td>
+          <td class="mono">${l.estimated_premium != null ? '$' + Number(l.estimated_premium).toFixed(2) + '/mo' : '—'}</td>
+          <td>${l.next_follow_up ? `<span class="${formatDate(l.next_follow_up) <= today ? 'fu-due' : ''}">${esc(formatDate(l.next_follow_up))}</span>` : '—'}</td>
+          <td>${staleCell(l)}</td>
+          <td class="contact-cell">${contactCell(l)}</td>
+          <td onclick="event.stopPropagation()"><div class="row-actions">
+            <button type="button" class="btn-row-action btn-email-row" onclick="openLeadEmailModal('${l.id}')">✉ Email</button>
+            <button type="button" class="btn-row-action btn-script-row" onclick="openLeadScriptModal('${l.id}')">📞 Script</button>
+            ${NEXT_STAGE[s] ? `<button type="button" class="stage-pill-btn" onclick="moveLead('${l.id}','${NEXT_STAGE[s]}')">→ ${BVP_LEAD_STAGE_LABELS[NEXT_STAGE[s]]}</button>` : ''}
+          </div></td>
+        </tr>`).join('')}</tbody></table></div>` : ''}
+    </div>`;
+  }).join('');
+}
+function toggleGroup(s) { closedGroups.has(s) ? closedGroups.delete(s) : closedGroups.add(s); renderFollowUp(); }
+
+async function moveLead(id, newStage) {
+  const l = allLeads.find(x => x.id === id);
+  if (!l) return;
+  const updated = await bvpAdvanceLeadStage(id, l.stage, newStage, bvpSession.user.email);
+  if (!updated) { showToast('Could not move the lead. Please try again.'); return; }
+  Object.assign(l, updated, { staleDays: bvpLeadStaleDays(updated) });
+  renderStageSummary();
+  applyFilters();
+  showToast('Lead moved to ' + BVP_LEAD_STAGE_LABELS[newStage]);
+}
+
+// ── AI EMAIL + CALL SCRIPT ────────────────────────────────────────────
+let aiRun = 0;             // a newer request, or closing the window, cancels an older one
+let currentScriptText = '';
+
+// AI writing goes through our bvp-chat server function (same as Renewal
+// Outreach), which holds the API key. The page must never have one.
+async function callClaude(systemPrompt, userPrompt) {
+  const { data: { session } } = await bvp.auth.getSession();
+  if (!session) throw new Error('Please sign in again.');
+  const resp = await fetch(BVP_URL + '/functions/v1/bvp-chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
+    body: JSON.stringify({ system: systemPrompt, messages: [{ role: 'user', content: userPrompt }] }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) throw new Error((data.error && (data.error.message || data.error)) || 'The AI writer is unavailable right now.');
+  return (data.content || []).map(b => b.text || '').join('');
+}
+
+function leadContext(l) {
+  return `Prospect: ${l.name || 'Unnamed lead'}
+State: ${l.state || 'N/A'}, Age: ${l.age ?? 'N/A'}
+Source: ${l.source || 'N/A'}
+Pipeline stage: ${BVP_LEAD_STAGE_LABELS[l.stage] || l.stage}
+Interested plan: ${l.interested_plan || 'Not yet specified'}
+Estimated monthly premium: ${l.estimated_premium != null ? '$' + Number(l.estimated_premium).toFixed(2) : 'N/A'}
+Notes: ${l.notes || 'None'}`;
+}
+
+// Records the touch and resets "last contact" everywhere on the page.
+async function logTouch(l, type, note) {
+  await bvpLogLeadContact(l.id, bvpSession.user.email, type, note);
+  l.last_contacted_at = new Date().toISOString();
+  l.staleDays = 0;
+  applyFilters();
+  if (activeLead && activeLead.id === l.id && !editMode) renderPanel();
+}
+
+async function openLeadScriptModal(id) {
+  const l = allLeads.find(x => x.id === id);
+  if (!l) return;
+  const run = ++aiRun, $ = x => document.getElementById(x);
+  const stage = BVP_LEAD_STAGE_LABELS[l.stage] || l.stage;
+  $('script-modal-title').textContent = `Call Script — ${l.name || 'Lead'}`;
+  $('script-modal-sub').textContent = `${l.source || 'Unknown source'} · ${stage} · ${l.state || 'N/A'}`;
+  $('script-generating').style.display = 'flex';
+  $('script-content').style.display = 'none';
+  $('script-content').innerHTML = '';
+  $('script-copy-btn').style.display = 'none';
+  currentScriptText = '';
+  $('script-overlay').classList.add('open');
+
+  const SYSTEM = `You are a Medicare Supplement insurance agent assistant. Generate a concise phone call script in JSON for a PROSPECT (not yet a client).
+Return ONLY a JSON object with these keys: "opener", "value_prop", "objection_handler", "close".
+Each key maps to a string of 2-4 sentences of natural speech. The goal is to move this prospect to the next pipeline stage — not to discuss renewal. Keep it conversational and confident, not salesy.`;
+  const sections = [
+    { key: 'opener', label: 'Opener', cls: 'opener', icon: '👋' },
+    { key: 'value_prop', label: 'Value Proposition', cls: 'value', icon: '💡' },
+    { key: 'objection_handler', label: 'Handling Objections', cls: 'objection', icon: '🛡' },
+    { key: 'close', label: 'The Close', cls: 'close', icon: '✅' },
+  ];
+  try {
+    const raw = await callClaude(SYSTEM, `Create a call script for:\n${leadContext(l)}\nThe agent is calling to move this prospect forward in the pipeline (currently: ${stage}).`);
+    if (run !== aiRun) return;
+    let parsed;
+    try { parsed = JSON.parse(raw.replace(/```json|```/g, '').trim()); } catch { parsed = { opener: raw }; }
+    currentScriptText = `CALL SCRIPT: ${l.name || 'Lead'}\n\n` + sections.map(s => `${s.label.toUpperCase()}:\n${parsed[s.key] || ''}`).join('\n\n');
+    $('script-content').innerHTML = `<div class="client-info-strip">
+        <span class="cis-chip"><strong>${esc(l.name || 'Lead')}</strong></span>
+        <span class="cis-chip">🧲 ${esc(l.source || 'N/A')}</span>
+        <span class="cis-chip">📍 ${esc(l.state || 'N/A')}</span>
+        <span class="cis-chip">🎂 Age ${esc(l.age ?? 'N/A')}</span>
+        <span class="cis-chip">Stage: ${esc(stage)}</span>
+      </div>` + sections.filter(s => parsed[s.key]).map(s => `
+      <div class="script-section">
+        <div class="script-section-label">${s.icon} ${s.label}</div>
+        <div class="script-block ${s.cls}">${esc(parsed[s.key]).replace(/\n/g, '<br>')}</div>
+      </div>`).join('');
+    $('script-copy-btn').style.display = 'flex';
+    logTouch(l, 'call', 'Generated call script');
+  } catch (e) {
+    if (run !== aiRun) return;
+    $('script-content').innerHTML = `<div style="color:#b02a2a;padding:20px">Couldn't write the script. ${esc(e.message || '')} Please try again.</div>`;
+  }
+  $('script-generating').style.display = 'none';
+  $('script-content').style.display = 'block';
+}
+
+async function openLeadEmailModal(id) {
+  const l = allLeads.find(x => x.id === id);
+  if (!l) return;
+  const run = ++aiRun, $ = x => document.getElementById(x);
+  $('email-modal-title').textContent = `Email — ${l.name || 'Lead'}`;
+  $('email-generating').style.display = 'flex';
+  $('email-panels').innerHTML = '';
+  $('email-copy-btn').style.display = 'none';
+  $('email-overlay').classList.add('open');
+
+  const SYSTEM = `You are a Medicare Supplement insurance agent assistant. Write a concise, warm, professional follow-up email to a PROSPECT (not yet a client).
+Return ONLY a JSON object with keys "subject" and "body". No markdown, no explanation.
+The body should be 3-4 paragraphs, conversational, and end with a clear call to action appropriate to their current pipeline stage. Sign off as "Your agent".`;
+  try {
+    const raw = await callClaude(SYSTEM, `Write a follow-up email for this prospect:\n${leadContext(l)}`);
+    if (run !== aiRun) return;
+    let subject = 'Following up on your Medicare Supplement quote', body = raw;
+    try {
+      const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+      subject = parsed.subject || ''; body = parsed.body || raw;
+    } catch { /* not JSON: use the text as the body */ }
+    $('email-panels').innerHTML = `
+      <div class="email-subject-row">
+        <span class="email-subject-label">Subject</span>
+        <span class="email-subject-val" id="email-subj" contenteditable="true" style="outline:none">${esc(subject)}</span>
+      </div>
+      <textarea class="email-body-area" id="email-body" aria-label="Email text">${esc(body)}</textarea>`;
+    $('email-copy-btn').style.display = 'flex';
+    logTouch(l, 'email', 'Drafted follow-up email');
+  } catch (e) {
+    if (run !== aiRun) return;
+    $('email-panels').innerHTML = `<div style="color:#b02a2a;padding:20px">Couldn't write the email. ${esc(e.message || '')} Please try again.</div>`;
+  }
+  $('email-generating').style.display = 'none';
+}
+
+function copyCurrentEmail() {
+  const subj = document.getElementById('email-subj').innerText, body = document.getElementById('email-body').value;
+  navigator.clipboard.writeText(`Subject: ${subj}\n\n${body}`).then(() => showToast('Email copied ✓'));
+}
+function copyScript() { navigator.clipboard.writeText(currentScriptText).then(() => showToast('Script copied ✓')); }
+function closeEmailModal(e) {
+  if (e && e.target !== document.getElementById('email-overlay')) return;
+  aiRun++; document.getElementById('email-overlay').classList.remove('open');
+}
+function closeScriptModal(e) {
+  if (e && e.target !== document.getElementById('script-overlay')) return;
+  aiRun++; document.getElementById('script-overlay').classList.remove('open');
 }
 
 // ── HELPERS ───────────────────────────────────────────────────────────
@@ -564,8 +992,8 @@ function formatDate(d) { return d ? d.substring(0, 10) : '—'; }
 function contactCell(l) {
   if (!l.phone && !l.email) return '<span class="no-contact">—</span>';
   const parts = [];
-  if (l.phone) parts.push(`<a href="tel:${l.phone}" onclick="event.stopPropagation()">${l.phone}</a>`);
-  if (l.email) parts.push(`<a href="mailto:${l.email}" onclick="event.stopPropagation()">${l.email}</a>`);
+  if (l.phone) parts.push(`<a href="tel:${esc(l.phone)}" onclick="event.stopPropagation()">${esc(l.phone)}</a>`);
+  if (l.email) parts.push(`<a href="mailto:${esc(l.email)}" onclick="event.stopPropagation()">${esc(l.email)}</a>`);
   return parts.join(' · ');
 }
 function staleCell(l) {
@@ -599,6 +1027,7 @@ async function renderPanel() {
   document.getElementById('panel-subtitle').textContent = `${l.source || 'Unknown source'} · ${l.state || ''}`.trim();
 
   const activity = await bvpGetLeadActivity(l.id);
+  if (activeLead !== l) return;
 
   const saveMsg = `<div class="save-msg" id="save-msg"></div>`;
 
@@ -618,15 +1047,23 @@ async function renderPanel() {
       ${stepper}
     </div>
 
+    ${isOpenLead(l) && !editMode ? `<div class="panel-section">
+      <div class="panel-section-title">Reach out</div>
+      <div class="row-actions">
+        <button type="button" class="btn-row-action btn-email-row" onclick="openLeadEmailModal('${l.id}')">✉ Draft email</button>
+        <button type="button" class="btn-row-action btn-script-row" onclick="openLeadScriptModal('${l.id}')">📞 Call script</button>
+      </div>
+    </div>` : ''}
+
     <div class="panel-section">
       <div class="panel-section-title">Contact info</div>
       <div class="field-grid">
-        <div class="field-group"><div class="field-label">First name</div>${editMode ? `<input class="field-input" id="edit-first" value="${l.first_name||''}">` : `<div class="field-value">${l.first_name||'—'}</div>`}</div>
-        <div class="field-group"><div class="field-label">Last name</div>${editMode ? `<input class="field-input" id="edit-last" value="${l.last_name||''}">` : `<div class="field-value">${l.last_name||'—'}</div>`}</div>
-        <div class="field-group"><div class="field-label">Phone</div>${editMode ? `<input class="field-input" id="edit-phone" value="${l.phone||''}">` : `<div class="field-value">${l.phone||'—'}</div>`}</div>
-        <div class="field-group"><div class="field-label">Email</div>${editMode ? `<input class="field-input" id="edit-email" value="${l.email||''}">` : `<div class="field-value">${l.email||'—'}</div>`}</div>
-        <div class="field-group"><div class="field-label">State</div>${editMode ? `<input class="field-input" id="edit-state" value="${l.state||''}" maxlength="2" style="text-transform:uppercase">` : `<div class="field-value">${l.state||'—'}</div>`}</div>
-        <div class="field-group"><div class="field-label">Age</div>${editMode ? `<input class="field-input" id="edit-age" type="number" value="${l.age??''}">` : `<div class="field-value">${l.age??'—'}</div>`}</div>
+        <div class="field-group"><div class="field-label">First name</div>${editMode ? `<input class="field-input" id="edit-first" value="${esc(l.first_name||'')}">` : `<div class="field-value">${esc(l.first_name||'—')}</div>`}</div>
+        <div class="field-group"><div class="field-label">Last name</div>${editMode ? `<input class="field-input" id="edit-last" value="${esc(l.last_name||'')}">` : `<div class="field-value">${esc(l.last_name||'—')}</div>`}</div>
+        <div class="field-group"><div class="field-label">Phone</div>${editMode ? `<input class="field-input" id="edit-phone" value="${esc(l.phone||'')}">` : `<div class="field-value">${esc(l.phone||'—')}</div>`}</div>
+        <div class="field-group"><div class="field-label">Email</div>${editMode ? `<input class="field-input" id="edit-email" value="${esc(l.email||'')}">` : `<div class="field-value">${esc(l.email||'—')}</div>`}</div>
+        <div class="field-group"><div class="field-label">State</div>${editMode ? `<input class="field-input" id="edit-state" value="${esc(l.state||'')}" maxlength="2" style="text-transform:uppercase">` : `<div class="field-value">${esc(l.state||'—')}</div>`}</div>
+        <div class="field-group"><div class="field-label">Age</div>${editMode ? `<input class="field-input" id="edit-age" type="number" value="${esc(l.age??'')}">` : `<div class="field-value">${esc(l.age??'—')}</div>`}</div>
       </div>
     </div>
 
@@ -634,18 +1071,18 @@ async function renderPanel() {
       <div class="panel-section-title">Opportunity</div>
       <div class="field-grid">
         <div class="field-group"><div class="field-label">Source</div>
-          ${editMode ? `<select class="field-select" id="edit-source">${BVP_LEAD_SOURCES.map(s=>`<option value="${s}" ${l.source===s?'selected':''}>${s}</option>`).join('')}</select>` : `<div class="field-value">${l.source||'—'}</div>`}
+          ${editMode ? `<select class="field-select" id="edit-source">${BVP_LEAD_SOURCES.map(s=>`<option value="${s}" ${l.source===s?'selected':''}>${s}</option>`).join('')}</select>` : `<div class="field-value">${esc(l.source||'—')}</div>`}
         </div>
-        <div class="field-group"><div class="field-label">Interested plan</div>${editMode ? `<input class="field-input" id="edit-plan" value="${l.interested_plan||''}">` : `<div class="field-value">${l.interested_plan||'—'}</div>`}</div>
+        <div class="field-group"><div class="field-label">Interested plan</div>${editMode ? `<input class="field-input" id="edit-plan" value="${esc(l.interested_plan||'')}">` : `<div class="field-value">${esc(l.interested_plan||'—')}</div>`}</div>
         <div class="field-group"><div class="field-label">Est. monthly premium</div>${editMode ? `<input class="field-input" id="edit-premium" type="number" step="0.01" value="${l.estimated_premium??''}">` : `<div class="field-value mono">${l.estimated_premium!=null?'$'+Number(l.estimated_premium).toFixed(2):'—'}</div>`}</div>
-        <div class="field-group"><div class="field-label">Next follow-up</div>${editMode ? `<input class="field-input" id="edit-followup" type="date" value="${l.next_follow_up||''}">` : `<div class="field-value">${l.next_follow_up?formatDate(l.next_follow_up):'—'}</div>`}</div>
-        ${l.stage==='lost' ? `<div class="field-group full"><div class="field-label">Lost reason</div>${editMode ? `<input class="field-input" id="edit-lost-reason" value="${l.lost_reason||''}">` : `<div class="field-value">${l.lost_reason||'—'}</div>`}</div>` : ''}
+        <div class="field-group"><div class="field-label">Next follow-up</div>${editMode ? `<input class="field-input" id="edit-followup" type="date" value="${esc(l.next_follow_up||'')}">` : `<div class="field-value">${l.next_follow_up?formatDate(l.next_follow_up):'—'}</div>`}</div>
+        ${l.stage==='lost' ? `<div class="field-group full"><div class="field-label">Lost reason</div>${editMode ? `<input class="field-input" id="edit-lost-reason" value="${esc(l.lost_reason||'')}">` : `<div class="field-value">${esc(l.lost_reason||'—')}</div>`}</div>` : ''}
       </div>
     </div>
 
     <div class="panel-section">
       <div class="panel-section-title">Notes</div>
-      ${editMode ? `<textarea class="field-textarea" id="edit-notes" style="width:100%">${l.notes||''}</textarea>` : `<div class="field-value" style="min-height:60px;align-items:flex-start;white-space:pre-wrap">${l.notes||'—'}</div>`}
+      ${editMode ? `<textarea class="field-textarea" id="edit-notes" style="width:100%">${esc(l.notes||'')}</textarea>` : `<div class="field-value" style="min-height:60px;align-items:flex-start;white-space:pre-wrap">${esc(l.notes||'—')}</div>`}
     </div>
 
     <div class="panel-section">
@@ -663,9 +1100,9 @@ async function renderPanel() {
 
 function activityText(a) {
   if (a.activity_type === 'stage_change') {
-    return `Moved from <strong>${BVP_LEAD_STAGE_LABELS[a.from_stage]||a.from_stage}</strong> to <strong>${BVP_LEAD_STAGE_LABELS[a.to_stage]||a.to_stage}</strong>${a.note?': '+a.note:''}`;
+    return `Moved from <strong>${BVP_LEAD_STAGE_LABELS[a.from_stage]||a.from_stage}</strong> to <strong>${BVP_LEAD_STAGE_LABELS[a.to_stage]||a.to_stage}</strong>${a.note?': '+esc(a.note):''}`;
   }
-  return `${a.activity_type}${a.note?': '+a.note:''}`;
+  return `${a.activity_type}${a.note?': '+esc(a.note):''}`;
 }
 
 async function advanceStage(newStage) {
@@ -814,12 +1251,15 @@ document.getElementById('filter-state').addEventListener('change', applyFilters)
 
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
-    if (document.getElementById('new-lead-overlay').classList.contains('active')) closeNewLeadModal();
+    if (document.getElementById('email-overlay').classList.contains('open')) closeEmailModal();
+    else if (document.getElementById('script-overlay').classList.contains('open')) closeScriptModal();
+    else if (document.getElementById('new-lead-overlay').classList.contains('active')) closeNewLeadModal();
     else closePanel();
   }
 });
 </script>
 
+<script src="bvp-chat.js"></script>
 <script>
 (function () {
   var nav = document.getElementById('bvp-sidenav');
