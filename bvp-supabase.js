@@ -1191,9 +1191,9 @@ function bvpMatchClients(fileRows, existing) {
   const used = new Set();
   const pairs = [];
   let left = fileRows.slice();
-  const pass = (keyFn, unique) => {
+  const pass = (keyFn, unique, openOnly) => {
     const ex = new Map();
-    existing.forEach(e => { if (used.has(e.id)) return; const k = keyFn(e); if (k) (ex.get(k) || ex.set(k, []).get(k)).push(e); });
+    existing.forEach(e => { if (used.has(e.id) || (openOnly && e.closed_reason === 'switched')) return; const k = keyFn(e); if (k) (ex.get(k) || ex.set(k, []).get(k)).push(e); });
     const fileCount = new Map();
     if (unique) left.forEach(r => { const k = keyFn(r); if (k) fileCount.set(k, (fileCount.get(k) || 0) + 1); });
     const rest = [];
@@ -1207,6 +1207,9 @@ function bvpMatchClients(fileRows, existing) {
   };
   pass(bvpClientKey, false);
   pass(bvpClientKeyMonth, true);
+  // A client who changed plans with the same carrier has two policies on file:
+  // try the current one first, then the one it replaced.
+  pass(bvpClientKeyLoose, true, true);
   pass(bvpClientKeyLoose, true);
   return { pairs, added: left, matchedIds: used };
 }
@@ -1313,7 +1316,9 @@ async function bvpMergeBook(agentId, agentEmail, fileName, fileRows, mappedKeys,
   const jobs = [];
   pairs.forEach(([r, e]) => {
     const ch = bvpMergeChanges(r, e, mappedKeys);
-    if (e.status === 'lapsed') { ch.status = 'active'; ch.lapsed_at = null; out.reactivated++; }
+    // A replaced policy (Record outcome → Switched) stays closed even while the old
+    // carrier's file still lists it, so the client isn't counted twice.
+    if (e.status === 'lapsed' && e.closed_reason !== 'switched') { ch.status = 'active'; ch.lapsed_at = null; if (e.closed_reason) ch.closed_reason = null; out.reactivated++; }
     if (Object.keys(ch).length) { ch.last_seen_at = now; ch.missing_from_upload_at = null; jobs.push({ id: e.id, ch }); out.updated++; }
     else { seenOnly.push(e.id); out.unchanged++; }
   });
@@ -2149,18 +2154,92 @@ function bvpPlanLetter(planType) {
   return /^[A-N]$/.test(s) ? s : null;
 }
 
-const _BVP_GI_PLAN_NOTES = {
-  equal_or_lesser: 'Equal or lesser benefits',
-  same_plan: 'Same plan letter',
+// ── ONE wording for every page (2026-12-22) ──
+// Market Intelligence, the Underwriting Assistant, the chat assistant, Clients,
+// Outreach, Dashboard and Agency all describe a rule through the helpers below.
+// Change the wording here, not on a page.
+const BVP_GI_PLAN_LABELS = {
+  same_plan: 'Same plan letter the client has now',
+  equal_or_lesser: 'A plan with equal or lesser benefits',
   any_plan: 'Any plan',
   plan_a_only: 'Plan A only',
-  crosswalk: 'Set plan switches',
+  crosswalk: "Plan switches allowed by the state's plan chart",
 };
-const _BVP_GI_SCOPE_NOTES = {
+const BVP_GI_CARRIER_LABELS = {
   any_carrier: 'Any carrier',
-  same_carrier_group: 'Same carrier group only',
-  same_carrier_group_then_any_fallback: 'Current carrier group first; any carrier if the group doesn\'t sell the plan',
+  same_company: "Client's current company only",
+  same_carrier_group: 'Current carrier or its affiliates',
+  same_carrier_group_then_any_fallback: "Current carrier or an affiliate; any carrier if neither sells the client's plan",
 };
+const _BVP_GI_RULE_ORDER = { continuous: 0, birthday: 1, anniversary: 2, annual_month: 3, plan_conversion: 4 };
+
+function bvpGIRuleTitle(r) {
+  return (r.rule_name || r.rule_code || '') + (r.needs_review ? ' (unconfirmed)' : '');
+}
+
+// Every active, not-ended rule as one list (by state, then rule type), or null
+// if the table couldn't be loaded. null is NOT the same as "no rules": pages
+// must say so instead of showing a state as having no right.
+async function bvpGetGIRuleList() {
+  const byState = await bvpLoadStateGIRules();
+  if (!byState) return null;
+  const today = _bvpDay(new Date());
+  return Object.keys(byState).sort().flatMap(st => byState[st]
+    .filter(r => { const end = _bvpParseDate(r.rule_end_date); return !end || end >= today; })
+    .map(r => ({ ...r, state: st }))
+    .sort((a, b) => (_BVP_GI_RULE_ORDER[a.rule_code] ?? 9) - (_BVP_GI_RULE_ORDER[b.rule_code] ?? 9)));
+}
+
+// True when a rule means "no health questions, any time, any plan, any carrier,
+// for anyone" (CT, MA, NY). In those states underwriting never applies.
+function bvpGIIsYearRoundAnyPlan(r) {
+  const start = _bvpParseDate(r.rule_effective_date);
+  return r.window_anchor === 'year_round' && r.plan_eligibility === 'any_plan'
+    && r.carrier_scope === 'any_carrier' && !r.requires_current_medsupp
+    && (!start || start <= _bvpDay(new Date()));
+}
+function bvpGIYearRoundStates(list) {
+  return [...new Set((list || []).filter(bvpGIIsYearRoundAnyPlan).map(r => r.state))];
+}
+
+function _bvpGICrosswalk(r) {
+  let cw = r.plan_crosswalk;
+  if (typeof cw === 'string') { try { cw = JSON.parse(cw); } catch (_) { cw = null; } }
+  return cw && typeof cw === 'object' ? cw : null;
+}
+
+// Plain-text facts about a rule: [{ label, text }]. Pages escape and lay out.
+function bvpGIRuleDetails(r) {
+  const L = [], add = (label, text) => { if (text) L.push({ label, text: String(text) }); };
+  const who = [];
+  if (r.min_age != null && r.max_age != null) who.push(`ages ${r.min_age}–${r.max_age}`);
+  else if (r.min_age != null) who.push(`age ${r.min_age}+`);
+  else if (r.max_age != null) who.push(`age ${r.max_age} or younger`);
+  if (r.requires_current_medsupp) who.push('must have a Medicare Supplement now');
+  if (r.min_continuous_coverage_months) who.push(`current policy in force ${r.min_continuous_coverage_months}+ months`);
+  if (r.max_coverage_gap_days) who.push(`no gap in coverage over ${r.max_coverage_gap_days} days`);
+  add('Who qualifies', who.join('; '));
+  if (+r.early_application_days > 0) add('Apply early', `up to ${+r.early_application_days} days before the window opens`);
+  if (r.effective_not_before === 'first_of_next_month') add('Coverage starts', '1st of the month after the application is signed');
+  else {
+    const nb = { birthday: 'on or after the birthday', birthday_minus_30: 'no earlier than 30 days before the birthday' }[r.effective_not_before];
+    const after = r.max_effective_days_after_app;
+    add('Coverage can start', [nb, after && `up to ${after} days after the application is signed`].filter(Boolean).join(', '));
+  }
+  const cw = _bvpGICrosswalk(r);
+  if (cw) {
+    const groups = {};
+    Object.entries(cw).forEach(([from, to]) => { const k = [].concat(to).join(', '); (groups[k] ||= []).push(from); });
+    add('Plan chart', Object.entries(groups).map(([to, from]) => `${from.join(', ')} → ${to}`).join('; '));
+  }
+  const start = _bvpParseDate(r.rule_effective_date);
+  if (start && start > _bvpDay(new Date())) add('Starts', bvpGIFmtDate(start));
+  if (r.rule_end_date) add('Ends', bvpGIFmtDate(_bvpParseDate(r.rule_end_date)));
+  add('Exclusions', r.exclusions);
+  add('Documents', r.documentation_required);
+  add('Note', r.notes);
+  return L;
+}
 
 // The [start, end] window of `rule` for the anniversary/birthday falling in `year`.
 // Returns { start, end, anchor, approximate } or null when the client's data can't place it.
@@ -2218,7 +2297,7 @@ function _bvpMonthsInForce(p, date) {
 
 // Evaluates ONE rule for ONE policy. Returns { right } or { reason }.
 function _bvpEvaluateGIRule(rule, p, today) {
-  const name = rule.rule_name || rule.rule_code;
+  const name = bvpGIRuleTitle(rule);
   const letter = bvpPlanLetter(p.plan_type);
   const endDate = _bvpParseDate(rule.rule_end_date);
   if (endDate && endDate < today) return { reason: 'Rule has ended' };
@@ -2229,8 +2308,8 @@ function _bvpEvaluateGIRule(rule, p, today) {
   if (rule.max_age != null && age && age > rule.max_age) return { reason: `Only for ages ${rule.min_age != null ? rule.min_age + '–' : 'up to '}${rule.max_age}` };
 
   // Which plans the client can move to.
-  const cw = rule.plan_crosswalk && typeof rule.plan_crosswalk === 'object' ? rule.plan_crosswalk : null;
-  let planNote = _BVP_GI_PLAN_NOTES[rule.plan_eligibility] || rule.plan_eligibility || '';
+  const cw = _bvpGICrosswalk(rule);
+  let planNote = BVP_GI_PLAN_LABELS[rule.plan_eligibility] || rule.plan_eligibility || '';
   if (rule.plan_eligibility === 'crosswalk') {
     if (!letter) return { reason: 'Plan letter not on file' };
     if (!cw || !cw[letter]) return { reason: `Plan ${letter} isn't covered by this rule` };
@@ -2260,11 +2339,14 @@ function _bvpEvaluateGIRule(rule, p, today) {
 
   const base = {
     state: rule.state, ruleName: name, ruleCode: rule.rule_code, rule,
-    planNote, scopeNote: _BVP_GI_SCOPE_NOTES[rule.carrier_scope] || rule.carrier_scope || '',
+    planNote, scopeNote: BVP_GI_CARRIER_LABELS[rule.carrier_scope] || rule.carrier_scope || '',
     requirements, exclusions: rule.exclusions || null, approximate: false,
+    noUnderwriting: bvpGIIsYearRoundAnyPlan(rule),   // CT, MA, NY: health questions never apply
   };
 
   if (rule.window_anchor === 'year_round') {
+    const starts = _bvpParseDate(rule.rule_effective_date);
+    if (starts && starts > today) return { reason: `Starts ${bvpGIFmtDate(starts)}` };
     if (rule.min_continuous_coverage_months && _bvpMonthsInForce(p, today) < rule.min_continuous_coverage_months) {
       return { reason: `Needs ${rule.min_continuous_coverage_months} months in force` };
     }
@@ -2310,7 +2392,7 @@ function bvpEvaluateGI(p, rulesByState, today = new Date()) {
   rules.forEach(r => {
     const res = _bvpEvaluateGIRule(r, p, today);
     if (res.right) rights.push(res.right);
-    else notApplicable.push({ ruleName: r.rule_name || r.rule_code, reason: res.reason });
+    else notApplicable.push({ ruleName: bvpGIRuleTitle(r), reason: res.reason });
   });
   if (!rights.length) {
     return { hasRight: false, state, reason: notApplicable.map(n => `${n.ruleName}: ${n.reason}`).join('; '), rights, notApplicable };
@@ -2341,6 +2423,9 @@ function bvpGIStatusText(gi) {
   const more = gi.rights && gi.rights.length > 1 ? ` (+${gi.rights.length - 1} more GI rule${gi.rights.length > 2 ? 's' : ''} in ${gi.state})` : '';
   const same = gi.sameCommission ? ' The carrier pays the same commission either way here, so no commission is at stake.' : '';
   const fallback = gi.sameCommission ? '' : ' A GI policy usually pays a lower commission, so use the GI right only if they can\'t pass underwriting.';
+  if (gi.noUnderwriting) {
+    return `${gi.ruleName}: this client can switch to any plan at any time with no health questions. There's no underwriting in this state, so there's no window to beat.${more}`;
+  }
   if (gi.yearRound) {
     return `${gi.ruleName}: this client can switch without underwriting at any time. Aim for an underwritten application first.${fallback}${same}${more}`;
   }

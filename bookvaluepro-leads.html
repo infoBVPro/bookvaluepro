@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="bvp-supabase.js"></script>
+<script src="bvp-outcomes.js"></script>
 <style>
 :root {
   --forest: #1a5c3a; --emerald: #3da272; --deep: #0d2e1e;
@@ -251,6 +252,8 @@ body { padding-left: 64px; }
 .fu-body th { cursor: default; }
 .fu-body th:hover { color: var(--slate); }
 .fu-body td { white-space: nowrap; }
+.fu-body th, .fu-body td { padding-left: 12px; padding-right: 12px; }
+.contact-line { max-width: 160px; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
 .fu-note { padding: 28px 20px; text-align: center; color: var(--text-muted); font-size: 13.5px; background: var(--white); border: 1px solid var(--border); border-radius: 14px; }
 .fu-due { color: #b02a2a; font-weight: 600; }
 .stage-pill-btn { font: 500 11px var(--sans); padding: 4px 10px; border-radius: 14px; border: 1px solid var(--border); background: white; color: var(--text); cursor: pointer; white-space: nowrap; }
@@ -375,6 +378,9 @@ body { padding-left: 64px; }
 .btn-script-row { background:var(--blue-l); color:var(--blue-2); }
 .btn-script-row:hover { background:var(--blue); color:white; }
 
+.lead-pending { background: #f2f5f8; border: 1px solid #d5dce3; color: #34414e; border-radius: 10px; padding: 12px 14px; margin-bottom: 1.25rem; font-size: 13px; line-height: 1.6; }
+.lead-pending .row-actions { margin-top: 8px; }
+.lead-pending a { color: var(--forest); }
 /* Import leads (2026-12-04) */
 .btn-import { display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 10px; border: 1.5px solid var(--border, #dde8e2); background: white; color: var(--forest, #1a5c3a); font-size: 13.5px; font-weight: 600; text-decoration: none; font-family: inherit; }
 .btn-import:hover { border-color: var(--emerald, #3da272); }
@@ -624,6 +630,7 @@ let sortDir  = 'desc';
 let activeLead = null;
 let editMode = false;
 let bvpSession = null;
+let myBook = null;
 let view = new URLSearchParams(location.search).get('view') === 'followup' ? 'followup' : 'all';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
@@ -637,13 +644,14 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&l
   setView(view);
   // Book chip in the header (leads don't depend on an uploaded book)
   bvpGetActiveBook(bvpSession.user.id).then(b => {
+    myBook = b;
     document.getElementById('book-name').textContent = b ? (b.policy_count || 0).toLocaleString() + ' clients' : 'No book uploaded';
   }).catch(() => {});
   await loadLeads();
 })();
 
 async function loadLeads() {
-  const raw = await bvpGetLeads(bvpSession.user.id);
+  const [raw] = await Promise.all([bvpGetLeads(bvpSession.user.id), bvpOutcomes.load(bvpSession.user.id), bvpLoadCarriers()]);
   allLeads = raw.map(l => ({
     ...l,
     name: [l.first_name, l.last_name].filter(Boolean).join(' ') || null,
@@ -761,7 +769,7 @@ function renderTable() {
 
   tbody.innerHTML = filtered.map(l => `
     <tr onclick="openPanel('${l.id}')">
-      <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${esc(l.name || 'Unnamed lead')}</span></td>
+      <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${esc(l.name || 'Unnamed lead')}</span>${bvpOutcomes.pendingFor({ leadId: l.id }) ? ' <span class="source-tag">Application pending</span>' : ''}</td>
       <td>${stageBadge(l.stage)}</td>
       <td>${l.source ? `<span class="source-tag">${esc(l.source)}</span>` : '—'}</td>
       <td>${esc(l.state || '—')}</td>
@@ -817,13 +825,13 @@ function renderFollowUp() {
       </button>
       ${shown ? `<div class="fu-body"><table><thead><tr><th>Lead</th><th>Source</th><th>State</th><th>Est. Premium</th><th>Next Follow-up</th><th>Last Contact</th><th>Contact</th><th>Actions</th></tr></thead><tbody>${rows.map(l => `
         <tr onclick="openPanel('${l.id}')">
-          <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${esc(l.name || 'Unnamed lead')}</span></td>
+          <td><span class="${l.name ? 'lead-name' : 'lead-name unnamed'}">${esc(l.name || 'Unnamed lead')}</span>${bvpOutcomes.pendingFor({ leadId: l.id }) ? ' <span class="source-tag">Application pending</span>' : ''}</td>
           <td>${l.source ? `<span class="source-tag">${esc(l.source)}</span>` : '—'}</td>
           <td>${esc(l.state || '—')}</td>
           <td class="mono">${l.estimated_premium != null ? '$' + Number(l.estimated_premium).toFixed(2) + '/mo' : '—'}</td>
           <td>${l.next_follow_up ? `<span class="${formatDate(l.next_follow_up) <= today ? 'fu-due' : ''}">${esc(formatDate(l.next_follow_up))}</span>` : '—'}</td>
           <td>${staleCell(l)}</td>
-          <td class="contact-cell">${contactCell(l)}</td>
+          <td class="contact-cell">${contactCell(l, true)}</td>
           <td onclick="event.stopPropagation()"><div class="row-actions">
             <button type="button" class="btn-row-action btn-email-row" onclick="openLeadEmailModal('${l.id}')">✉ Email</button>
             <button type="button" class="btn-row-action btn-script-row" onclick="openLeadScriptModal('${l.id}')">📞 Script</button>
@@ -989,12 +997,13 @@ function stageBadge(stage) {
   return `<span class="stage-badge ${stage}">${BVP_LEAD_STAGE_LABELS[stage] || stage}</span>`;
 }
 function formatDate(d) { return d ? d.substring(0, 10) : '—'; }
-function contactCell(l) {
+// stacked = phone above email (Follow-up tab, so the action buttons stay on screen)
+function contactCell(l, stacked) {
   if (!l.phone && !l.email) return '<span class="no-contact">—</span>';
   const parts = [];
   if (l.phone) parts.push(`<a href="tel:${esc(l.phone)}" onclick="event.stopPropagation()">${esc(l.phone)}</a>`);
-  if (l.email) parts.push(`<a href="mailto:${esc(l.email)}" onclick="event.stopPropagation()">${esc(l.email)}</a>`);
-  return parts.join(' · ');
+  if (l.email) parts.push(`<a href="mailto:${esc(l.email)}" title="${esc(l.email)}" onclick="event.stopPropagation()">${esc(l.email)}</a>`);
+  return stacked ? parts.map(p => `<div class="contact-line">${p}</div>`).join('') : parts.join(' · ');
 }
 function staleCell(l) {
   if (l.stage === 'won' || l.stage === 'lost') return '<span class="no-contact">—</span>';
@@ -1042,6 +1051,9 @@ async function renderPanel() {
     </div>`;
 
   document.getElementById('panel-body').innerHTML = saveMsg + `
+    ${(() => { const o = bvpOutcomes.pendingFor({ leadId: l.id }); return o ? `<div class="lead-pending"><b>Waiting on the carrier</b><br>Applied for ${esc(bvpOutcomes.describe(o))} on ${bvpOutcomes.day(o.created_at)}.
+      <div class="row-actions"><button type="button" class="btn-row-action btn-email-row" onclick="finishLeadOutcome('issued')">Issued</button><button type="button" class="stage-pill-btn" onclick="finishLeadOutcome('declined')">Declined</button><button type="button" class="stage-pill-btn" onclick="finishLeadOutcome('withdrawn')">Withdrawn</button></div></div>` : ''; })()}
+    ${isClientAlready(l) ? '<div class="lead-pending"><b>Now a client.</b> <a href="bookvaluepro-clients.html?client=' + bvpOutcomes.list.find(o => o.status === 'issued' && String(o.lead_id) === String(l.id)).new_policy_id + '">Open their client record</a></div>' : ''}
     <div class="panel-section">
       <div class="panel-section-title">Pipeline stage</div>
       ${stepper}
@@ -1105,8 +1117,29 @@ function activityText(a) {
   return `${a.activity_type}${a.note?': '+esc(a.note):''}`;
 }
 
-async function advanceStage(newStage) {
+// Winning a lead: the same form as Record outcome, so they become a client.
+function winLead() {
+  if (!bvpOutcomes.ready || isClientAlready(activeLead)) { advanceStage('won', true); return; }
+  bvpOutcomes.open({ lead: activeLead, agentId: bvpSession.user.id, book: myBook, onSaved: leadOutcomeSaved,
+    onlyWon: () => advanceStage('won', true) });
+}
+const isClientAlready = l => bvpOutcomes.list.some(o => o.status === 'issued' && String(o.lead_id) === String(l.id));
+function finishLeadOutcome(result) {
+  const o = bvpOutcomes.pendingFor({ leadId: activeLead.id });
+  if (!o) return;
+  if (result === 'issued') bvpOutcomes.issue(o, { lead: activeLead, agentId: bvpSession.user.id, book: myBook, onSaved: leadOutcomeSaved });
+  else bvpOutcomes.close(o, result, m => leadOutcomeSaved(result === 'declined' && !m.startsWith('⚠') ? 'Marked declined. They\'re still an open lead.' : m));
+}
+async function leadOutcomeSaved(msg) {
+  const id = activeLead && activeLead.id;
+  await loadLeads();
+  if (id) openPanel(id);
+  showToast(msg);
+}
+
+async function advanceStage(newStage, sure) {
   if (!activeLead || activeLead.stage === newStage) return;
+  if (newStage === 'won' && !sure) { winLead(); return; }
   const updated = await bvpAdvanceLeadStage(activeLead.id, activeLead.stage, newStage, bvpSession.user.email);
   if (updated) {
     Object.assign(activeLead, updated, { staleDays: bvpLeadStaleDays(updated) });

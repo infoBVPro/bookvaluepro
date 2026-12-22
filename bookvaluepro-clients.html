@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="bvp-supabase.js"></script>
+<script src="bvp-outcomes.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 :root {
@@ -1052,6 +1053,7 @@ body { padding-left: 64px; }
     <div class="panel-actions" id="panel-actions">
       <button class="btn-save" id="btn-save" onclick="saveClient()" style="display:none;">Save changes</button>
       <button class="btn-cancel" id="btn-cancel" onclick="toggleEdit(false)" style="display:none;">Cancel</button>
+      <button class="btn-save" id="btn-outcome" onclick="recordOutcome()" style="display:none;">✓ Record outcome</button>
       <button class="edit-toggle" id="edit-toggle" onclick="toggleEdit(true)">✏️ Edit client</button>
     </div>
   </div>
@@ -1086,7 +1088,7 @@ let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
   bvpBook = await bvpGetActiveBook(view.agentId);
   if (bvpBook) {
     document.getElementById('book-name').textContent = (bvpBook.policy_count || 0).toLocaleString() + ' clients';
-    const policies = await bvpGetPolicies(bvpBook.id, { includeLapsed: true });
+    const [policies] = await Promise.all([bvpGetPolicies(bvpBook.id, { includeLapsed: true }), bvpOutcomes.load(view.agentId)]);
     // Enrich with live NPV from Supabase commission rates
     await bvpLoadCarriers(); // carrier master list (Supabase `carriers` table)
     // Same assumptions as the dashboard: the book's own discount rate and savings %.
@@ -1288,7 +1290,7 @@ function renderTable() {
   tbody.innerHTML = page.map(c => `
     <tr onclick="openPanel('${c.id}')" class="${c.status === 'lapsed' ? 'row-lapsed' : attnFix(c) ? 'row-fix' : attnCheck(c) ? 'row-check' : ''}">
       <td><span class="policy-num">#${String(c.policy_idx).padStart(4,'0')}</span></td>
-      <td><span class="${c.name ? 'client-name' : 'client-name unnamed'}">${c.name ? bvpEsc(c.name) : 'Unnamed client'}</span>${c.status === 'lapsed' ? '<span class="attn-chip lapsed">Lapsed</span>' : attnFix(c) ? '<span class="attn-chip fix" title="Not counted in book value until fixed">Fix</span>' : attnCheck(c) ? '<span class="attn-chip check">Check</span>' : ''}${isMissing(c) ? '<span class="attn-chip missing" title="Not in your latest upload for this carrier">Not in upload</span>' : ''}</td>
+      <td><span class="${c.name ? 'client-name' : 'client-name unnamed'}">${c.name ? bvpEsc(c.name) : 'Unnamed client'}</span>${c.status !== 'lapsed' && bvpOutcomes.pendingFor({ policyId: c.id }) ? '<span class="attn-chip missing">Application pending</span>' : ''}${c.status === 'lapsed' ? `<span class="attn-chip lapsed">${c.closed_reason === 'switched' ? 'Replaced' : 'Lapsed'}</span>` : attnFix(c) ? '<span class="attn-chip fix" title="Not counted in book value until fixed">Fix</span>' : attnCheck(c) ? '<span class="attn-chip check">Check</span>' : ''}${isMissing(c) ? '<span class="attn-chip missing" title="Not in your latest upload for this carrier">Not in upload</span>' : ''}</td>
       <td>${priorityBadge(c.priority, c.priority_override != null && !c._loyaltyLocked)}</td>
       <td><span class="carrier-tag">${c.company ? bvpCarrierDisplay(c.company) : '—'}</span></td>
       <td>${c.issued_state ? bvpEsc(c.issued_state) : '—'}</td>
@@ -1484,6 +1486,22 @@ function attentionBox(c) {
 function statusBox(c) {
   const canEdit = !BVP_READ_ONLY && !editMode;
   const when = d => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  if (c.status === 'lapsed' && c.closed_reason === 'switched') {
+    const now = allClients.find(x => String(x.id) === String(c.replaced_by_id));
+    return `<div class="attn-box status"><div class="attn-box-title">Replaced${c.lapsed_at ? ' ' + bvpOutcomes.day(c.lapsed_at) : ''}</div>
+      ${now ? `This client moved to ${bvpEsc(bvpCarrierDisplay(now.company))} ${bvpEsc(now.plan_type || '')}. ` : ''}This old policy isn't counted, and stays closed if it's still in the old carrier's file.
+      ${now ? `<div class="attn-actions"><button type="button" onclick="openPanel('${now.id}')">Open the new policy</button></div>` : canEdit ? `<div class="attn-actions"><button type="button" onclick="setClientStatus('active')">Mark active again</button></div>` : ''}</div>`;
+  }
+  const waiting = c.status !== 'lapsed' && bvpOutcomes.pendingFor({ policyId: c.id });
+  if (waiting) {
+    return `<div class="attn-box status"><div class="attn-box-title">Waiting on the carrier</div>
+      Applied for ${bvpEsc(bvpOutcomes.describe(waiting))} on ${bvpOutcomes.day(waiting.created_at)}. The current policy stays in the book until it's issued.
+      ${canEdit ? `<div class="attn-actions"><button type="button" onclick="finishOutcome('issued')">Issued</button><button type="button" onclick="finishOutcome('declined')">Declined</button><button type="button" onclick="finishOutcome('withdrawn')">Withdrawn</button></div>` : ''}</div>`;
+  }
+  if (c.status !== 'lapsed' && !isMissing(c) && (c.follow_up_on || bvpOutcomes.isHeld(c))) {
+    return `<div class="attn-box status"><div class="attn-box-title">${c.follow_up_on ? 'Follow up ' + bvpOutcomes.day(c.follow_up_on) : 'Staying put: off outreach until ' + bvpOutcomes.day(c.outreach_hold_until)}</div>
+      ${canEdit ? `<div class="attn-actions"><button type="button" onclick="bvpOutcomes.backOnOutreach(activeClient.id, outcomeSaved)">Put back on outreach now</button></div>` : ''}</div>`;
+  }
   if (c.status === 'lapsed') {
     return `<div class="attn-box status"><div class="attn-box-title">Lapsed${c.lapsed_at ? ' since ' + when(c.lapsed_at) : ''}</div>
       Not counted in your book value or outreach.
@@ -1501,11 +1519,34 @@ async function setClientStatus(status) {
   if (!activeClient || BVP_READ_ONLY) return;
   const ch = status === 'lapsed'
     ? { status: 'lapsed', lapsed_at: new Date().toISOString(), missing_from_upload_at: null }
-    : { status: 'active', lapsed_at: null };
+    : { status: 'active', lapsed_at: null, ...(activeClient.closed_reason ? { closed_reason: null, replaced_by_id: null } : {}) };
   const { error } = await bvp.from('policies').update(ch).eq('id', activeClient.id);
   if (error) { showExportToast('⚠ Could not save: ' + error.message); return; }
   await recomputeClient({ ...activeClient, ...ch });
   showExportToast(status === 'lapsed' ? 'Marked as lapsed' : 'Marked active');
+}
+
+// Record outcome (bvp-outcomes.js)
+function recordOutcome() {
+  bvpOutcomes.open({ policy: activeClient, agentId: VIEW.agentId, book: bvpBook, onSaved: outcomeSaved });
+}
+function finishOutcome(result) {
+  const o = bvpOutcomes.pendingFor({ policyId: activeClient.id });
+  if (!o) return;
+  if (result === 'issued') bvpOutcomes.issue(o, { policy: activeClient, agentId: VIEW.agentId, book: bvpBook, onSaved: outcomeSaved });
+  else bvpOutcomes.close(o, result, outcomeSaved);
+}
+// Reload the book (a switch adds a policy) and reopen the client, on the new policy if there is one.
+async function outcomeSaved(msg, data = {}) {
+  const old = activeClient, was = old && (allClients.find(x => String(x.replaced_by_id || '') === String(old.id)) || {}).id;
+  const [policies] = await Promise.all([bvpGetPolicies(bvpBook.id, { includeLapsed: true }), bvpOutcomes.load(VIEW.agentId)]);
+  allClients = (await bvpEnrichPolicies(VIEW.agentId, policies, Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10)).map(toClient);
+  buildFilterOptions();
+  renderAttentionBanner();
+  applyFilters();
+  const next = [data.new_policy_id, data.undone ? was : null, old && old.id].map(id => id && allClients.find(x => String(x.id) === String(id))).find(Boolean);
+  if (next) openPanel(next.id); else closePanel();
+  showExportToast(msg);
 }
 
 async function keepClient() {
@@ -1793,6 +1834,7 @@ function renderPanel() {
     <div class="panel-section">
       <div class="panel-section-title">Manage client</div>
       <div class="manage-row">
+        ${bvpOutcomes.canUndo(c.id) && c.status !== 'lapsed' ? `<button type="button" onclick="bvpOutcomes.undo(activeClient.id, outcomeSaved)">Undo ${bvpOutcomes.list.find(o => String(o.new_policy_id) === String(c.id)).lead_id ? 'adding this client' : 'this switch'}</button>` : ''}
         ${c.status === 'lapsed'
           ? `<button type="button" onclick="setClientStatus('active')">Mark active again</button>`
           : `<button type="button" onclick="setClientStatus('lapsed')">Mark as lapsed</button>`}
@@ -1805,6 +1847,7 @@ function renderPanel() {
   document.getElementById('btn-save').style.display   = editMode ? 'flex' : 'none';
   document.getElementById('btn-cancel').style.display = editMode ? 'block' : 'none';
   document.getElementById('edit-toggle').style.display = editMode ? 'none' : 'block';
+  document.getElementById('btn-outcome').style.display = !editMode && !BVP_READ_ONLY && bvpOutcomes.ready && c.status !== 'lapsed' ? 'block' : 'none';
 }
 
 // The premium boxes show monthly amounts; switching "amounts are" to quarterly

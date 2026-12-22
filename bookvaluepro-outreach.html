@@ -11,6 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@400;500&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,300&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="bvp-supabase.js"></script>
+<script src="bvp-outcomes.js"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -463,6 +464,26 @@ body { padding-left: 64px; }
 .eh-cancel:hover,.eh-cancel.confirm{border-color:#c0392b;color:#c0392b}
 .eh-cancel-spacer{width:58px}
 
+/* ── OUTCOMES (2026-12-22) ── */
+/* Actions stay in view when the table scrolls sideways */
+.policy-table-wrap thead th:last-child,.policy-table-wrap tr[data-idx] td:last-child{position:sticky;right:0;z-index:2;box-shadow:-8px 0 10px -8px rgba(0,0,0,.15)}
+.policy-table-wrap tr[data-idx] td:last-child{background:#fff}
+.policy-table-wrap tr[data-idx]:hover td:last-child{background:var(--cream)}
+.policy-table-wrap tr[data-idx].selected td:last-child{background:var(--accent-l)}
+.policy-table-wrap thead th:last-child{z-index:4}
+.btn-outcome-row{background:var(--accent);color:#fff}.btn-outcome-row:hover{background:var(--accent-2)}
+.oc-panel{background:var(--white);border:1px solid var(--cream-2);border-radius:12px;box-shadow:var(--shadow);margin-bottom:16px;overflow:hidden}
+.oc-stats{padding:13px 20px;font-size:13px;color:var(--ink-2);display:flex;gap:6px 20px;flex-wrap:wrap}
+.oc-stats b{color:var(--ink);font-weight:600}
+.oc-group{border-top:1px solid var(--cream-2)}
+.oc-group summary{padding:12px 20px;cursor:pointer;font-size:14px;font-weight:600;color:var(--ink)}
+.oc-group summary .n{font-family:var(--mono);font-size:11px;background:var(--cream);border-radius:10px;padding:2px 8px;margin-left:6px;font-weight:500}
+.oc-group.due summary .n{background:#fdeceb;color:#b02a2a}
+.oc-row{display:flex;align-items:center;gap:12px;padding:10px 20px;border-top:1px solid var(--cream-2);flex-wrap:wrap}
+.oc-row-main{flex:1;min-width:220px}.oc-row-name{font-weight:500;color:var(--ink);font-size:13.5px}.oc-row-sub{font-size:12px;color:var(--ink-3)}
+.oc-mini{font:500 12px var(--sans);border:1px solid var(--cream-2);background:#fff;color:var(--ink-2);padding:5px 11px;border-radius:7px;cursor:pointer}
+.oc-mini:hover{border-color:var(--accent-2);color:var(--accent)}.oc-mini.go{background:var(--accent);border-color:var(--accent);color:#fff}
+
 /* ── EMAIL COMPOSER ── */
 #email-modal{width:760px}
 .cmp-label{display:block;font-size:10px;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:14px 0 6px}
@@ -577,6 +598,7 @@ body { padding-left: 64px; }
   <!-- ── RENEWALS TAB ── -->
   <div id="renewals-tab">
     <div class="summary-strip" id="summary-strip"></div>
+    <div class="oc-panel" id="outcomes-panel" style="display:none"></div>
     <div class="email-history" id="email-history" style="display:none">
       <div class="eh-head" onclick="toggleHistory()"><span class="eh-title">Sent &amp; scheduled emails</span><span class="chevron">▾</span></div>
       <div class="eh-rows"></div>
@@ -680,13 +702,13 @@ function contactMonth(effMonth, leadMonths){
 
 // Return policies whose contact month (given leadMonths) matches m
 function policiesForMonth(m, leadMonths){
-  return POLICIES.filter(p => contactMonth(p.month, leadMonths) === m || giContactMonth(p, leadMonths) === m);
+  return POLICIES.filter(p => !bvpOutcomes.isHeld(p.raw)).filter(p => contactMonth(p.month, leadMonths) === m || giContactMonth(p, leadMonths) === m);
 }
 
 // GI timeline: a client with an upcoming GI window is also scheduled in the
 // month to start the conversation = Underwrite By minus the lead months, so the
 // underwritten app can be decided before the window opens (after that the
-// carrier must write it as GI).
+// carrier usually writes it as GI).
 function giContactMonth(p, leadMonths){
   if (!p.gi || p.gi.status !== 'upcoming') return null;
   const d = bvpGIContactDate(p.gi, leadMonths);
@@ -709,7 +731,7 @@ function giUnderwriteCell(gi){
   if (!gi || !gi.hasRight) return '';
   if (gi.yearRound) return '<span class="gi-no" title="Year-round GI: no window to beat">n/a</span>';
   if (!gi.underwriteBy) return '<span class="gi-no">—</span>';
-  if (gi.status === 'open') return '<span class="gi-no" title="Window is open — the switch must be written as GI">Window open</span>';
+  if (gi.status === 'open') return '<span class="gi-no" title="Window is open — a switch is usually written as GI, which often pays less">Window open</span>';
   const due = gi.status === 'uw_passed' || gi.daysUntilUnderwriteBy <= 30;
   return `<span class="gi-date${due?' gi-due':''}" title="${bvpGIStatusText(gi).replace(/"/g,'&quot;')}">${bvpGIFmtDate(gi.underwriteBy)}${gi.status==='uw_passed'?' (passed)':''}</span>`;
 }
@@ -748,17 +770,18 @@ function pillState(pr){ return !activeCohorts.size ? '' : (activeCohorts.has(pr)
 function filtered(m){return policiesForMonth(m,leadMonths).filter(p=>cohortVisible(p.priority));}
 
 function renderSummary(){
-  const ssCount=POLICIES.filter(p=>p.priority===1).length;
-  const sbCount=POLICIES.filter(p=>p.priority===2).length;
-  const lwCount=POLICIES.filter(p=>p.priority===3).length;
-  const giCount=POLICIES.filter(p=>p.gi&&p.gi.hasRight).length;
-  const giSoon=POLICIES.filter(p=>p.gi&&p.gi.status==='upcoming'&&p.gi.daysUntilUnderwriteBy<=90).length;
+  const ACTIVE=POLICIES.filter(p=>!bvpOutcomes.isHeld(p.raw)); // on outreach right now
+  const ssCount=ACTIVE.filter(p=>p.priority===1).length;
+  const sbCount=ACTIVE.filter(p=>p.priority===2).length;
+  const lwCount=ACTIVE.filter(p=>p.priority===3).length;
+  const giCount=ACTIVE.filter(p=>p.gi&&p.gi.hasRight).length;
+  const giSoon=ACTIVE.filter(p=>p.gi&&p.gi.status==='upcoming'&&p.gi.daysUntilUnderwriteBy<=90).length;
   document.getElementById('summary-strip').innerHTML=`
-    <div class="summary-card"><div class="summary-val">${POLICIES.length}</div><div class="summary-lbl">Total policies in schedule</div></div>
+    <div class="summary-card"><div class="summary-val">${ACTIVE.length}</div><div class="summary-lbl">Total policies in schedule</div></div>
     <div class="summary-card" style="border-top:3px solid var(--accent-2)"><div class="summary-val" style="color:var(--accent)">${ssCount}</div><div class="summary-lbl">Save &amp; Switch</div></div>
     <div class="summary-card" style="border-top:3px solid var(--blue)"><div class="summary-val" style="color:var(--blue)">${sbCount}</div><div class="summary-lbl">Steady Book</div></div>
     <div class="summary-card" style="border-top:3px solid var(--gold)"><div class="summary-val" style="color:var(--gold-2)">${lwCount}</div><div class="summary-lbl">Loyalty Watch</div></div>
-    <div class="summary-card" style="border-top:3px solid #e0a13a" title="Clients in a state with a guaranteed-issue right. Get them underwritten before their window opens — once it opens the switch must be written as GI."><div class="summary-val" style="color:#a5620a">${giCount}</div><div class="summary-lbl">State GI right · ${giSoon} underwrite-by in 90 days</div></div>`;
+    <div class="summary-card" style="border-top:3px solid #e0a13a" title="Clients in a state with a guaranteed-issue right. Get them underwritten before their window opens — once it opens a switch is usually written as GI, which often pays less."><div class="summary-val" style="color:#a5620a">${giCount}</div><div class="summary-lbl">State GI right · ${giSoon} underwrite-by in 90 days</div></div>`;
 }
 
 function renderCalendar(){
@@ -822,7 +845,7 @@ function buildTable(m){
       <div class="cohort-section-header ${cls}">${label}<span class="cohort-count">${policies.length} client${policies.length>1?'s':''}</span></div>
     </td></tr>`+policies.map(p=>`<tr data-idx="${p.idx}" class="${selectedIdxs.has(p.idx)?'selected':''}">
       <td class="row-check"><input type="checkbox" data-idx="${p.idx}" ${selectedIdxs.has(p.idx)?'checked':''} onchange="toggleRowSelect(${p.idx},this.checked)"></td>
-      <td class="name-cell"><span class="client-name-link" onclick="openScriptModal(${p.idx})" style="cursor:pointer;border-bottom:1px dashed var(--accent-2);color:var(--ink)">${p.name}</span>${emailTag(p)}${isGIContact(p,m)?'<span class="gi-tag" title="Scheduled here to get underwritten before the GI window opens">GI</span>':''}</td>
+      <td class="name-cell"><span class="client-name-link" onclick="openScriptModal(${p.idx})" style="cursor:pointer;border-bottom:1px dashed var(--accent-2);color:var(--ink)">${p.name}</span>${emailTag(p)}${bvpOutcomes.followUpDue(p.raw)?'<span class="gi-tag" title="You asked to follow up with this client">Follow up</span>':''}${isGIContact(p,m)?'<span class="gi-tag" title="Scheduled here to get underwritten before the GI window opens">GI</span>':''}</td>
       ${AGENCY_MODE?`<td class="agent-cell">${escH(p.agentLabel)}</td>`:''}
       <td><span class="carrier-badge">${p.company}</span></td>
       <td><span class="carrier-badge">${p.state || '—'}</span></td>
@@ -839,6 +862,7 @@ function buildTable(m){
       <td><div class="row-actions">
         <button class="btn-row-action btn-email-row" onclick="openSingleEmail(${p.idx})">✉ Email</button>
         <button class="btn-row-action btn-script-row" onclick="openScriptModal(${p.idx})">📞 Script</button>
+        ${canRecord(p) ? `<button class="btn-row-action btn-outcome-row" onclick="recordOutcome(${p.idx})">✓ Outcome</button>` : ''}
       </div></td>
     </tr>`).join('');
   };
@@ -855,7 +879,69 @@ function renderAll(){
   const ind = document.getElementById('savings-indicator');
   if(ind) ind.textContent = AGENCY_MODE ? "each agent's own savings assumption" : SAVINGS_PCT + '% avg. savings assumption';
   renderSummary();
+  renderOutcomes();
   renderCalendar();
+}
+
+// ── OUTCOMES ───────────────────────────────────────────────────────────
+// What clients decided (see bvp-outcomes.js). Clients waiting on a carrier,
+// staying put, or set to follow up later are left out of the months below.
+const canRecord = p => bvpOutcomes.ready && String(p.raw.agent_id || p.agentId || '') === bvpSession.user.id;
+const outcomeBook = () => AGENCY_MODE ? {} : bvpBook;
+
+function recordOutcome(idx) {
+  const p = POLICIES.find(x => x.idx === idx);
+  if (!p) return;
+  const le = lastEmailed.get(p.id);
+  const queued = le && new Date(le.at) > new Date();
+  bvpOutcomes.open({ policy: p.raw, agentId: bvpSession.user.id, book: outcomeBook(), onSaved: outcomeSaved,
+    warn: queued ? `An email to this client is scheduled for ${fmtDay(le.at)}. It will still go out unless you cancel it under Sent & scheduled emails.` : '' });
+}
+function finishOutcome(id, result) {
+  const o = bvpOutcomes.list.find(x => x.id === id);
+  const p = o && POLICIES.find(x => x.id === String(o.policy_id));
+  if (!p) return;
+  if (result === 'issued') bvpOutcomes.issue(o, { policy: p.raw, agentId: bvpSession.user.id, book: outcomeBook(), onSaved: outcomeSaved });
+  else bvpOutcomes.close(o, result, outcomeSaved);
+}
+async function outcomeSaved(msg) {
+  showToast(msg);
+  selectedIdxs.clear(); monthSelectUsed = false; updateBulkBar();
+  if (AGENCY_MODE) { location.reload(); return; }
+  await loadMyBook();
+}
+
+function renderOutcomes() {
+  const el = document.getElementById('outcomes-panel');
+  if (!bvpOutcomes.ready) { el.style.display = 'none'; return; }
+  const O = bvpOutcomes, byId = new Map(POLICIES.map(p => [p.id, p]));
+  const waiting = O.list.filter(o => o.status === 'pending' && byId.has(String(o.policy_id))).map(o => ({ o, p: byId.get(String(o.policy_id)) }));
+  const isWaiting = new Set(waiting.map(w => w.p.id));
+  const rest = POLICIES.filter(p => !isWaiting.has(p.id));
+  const due = rest.filter(p => O.followUpDue(p.raw)).sort((a, b) => String(a.raw.follow_up_on).localeCompare(b.raw.follow_up_on));
+  const later = rest.filter(p => O.isHeld(p.raw)).sort((a, b) => String(a.raw.follow_up_on || a.raw.outreach_hold_until).localeCompare(b.raw.follow_up_on || b.raw.outreach_hold_until));
+
+  const yr = new Date().getFullYear();
+  const mine = O.list.filter(o => new Date(o.decided_at || o.created_at).getFullYear() === yr && (!AGENCY_MODE || !agentFilter || o.agent_id === agentFilter));
+  const n = (k, st) => mine.filter(o => o.outcome === k && o.status === st).length;
+  const moved = mine.filter(o => o.outcome === 'switched' && o.status === 'issued');
+  const lift = moved.filter(o => o.ltv_after != null && o.ltv_before != null).reduce((s, o) => s + (o.ltv_after - o.ltv_before), 0);
+  if (!waiting.length && !due.length && !later.length && !mine.length) { el.style.display = 'none'; return; }
+
+  const was = {}; el.querySelectorAll('details').forEach(d => { was[d.dataset.g] = d.open; });
+  const row = (p, sub, btns) => `<div class="oc-row"><div class="oc-row-main"><div class="oc-row-name">${escH(p.name)}${AGENCY_MODE ? ` <span class="oc-row-sub">· ${escH(p.agentLabel)}</span>` : ''}</div><div class="oc-row-sub">${sub}</div></div>${canRecord(p) ? btns : ''}</div>`;
+  const group = (g, title, rows, open) => rows.length ? `<details class="oc-group ${g}" data-g="${g}" ${(g in was ? was[g] : open) ? 'open' : ''}><summary>${title}<span class="n">${rows.length}</span></summary>${rows.join('')}</details>` : '';
+  el.style.display = 'block';
+  el.innerHTML = `<div class="oc-stats"><span><b>${yr} so far:</b></span><span><b>${moved.length}</b> switched</span><span><b>${new Set(mine.filter(o => o.outcome === 'staying').map(o => o.policy_id)).size}</b> staying put</span><span><b>${n('left', 'done')}</b> left</span>${moved.length ? `<span class="bvp-money"><b>${lift < 0 ? '−' : '+'}${fmtK(lift)}</b> LTV from switches</span>` : ''}</div>`
+    + group('due', 'Follow up now', due.map(p => row(p, `You asked to follow up ${O.day(p.raw.follow_up_on)} · ${escH(bvpCarrierDisplay(p.company))}${p.phone ? ` · <a class="contact-link" href="tel:${escH(p.phone)}">${escH(p.phone)}</a>` : ''}${noteFor(p)}`, `<button class="oc-mini go" onclick="recordOutcome(${p.idx})">Record outcome</button>`)), true)
+    + group('waiting', 'Waiting on the carrier', waiting.map(({ o, p }) => row(p, `${escH(bvpCarrierDisplay(p.company))} → ${escH(O.describe(o))} · sent ${O.day(o.created_at)}`,
+        `<button class="oc-mini go" onclick="finishOutcome('${o.id}','issued')">Issued</button><button class="oc-mini" onclick="finishOutcome('${o.id}','declined')">Declined</button><button class="oc-mini" onclick="finishOutcome('${o.id}','withdrawn')">Withdrawn</button>`)), true)
+    + group('later', 'Off outreach for now', later.map(p => row(p, p.raw.follow_up_on ? `Follow up ${O.day(p.raw.follow_up_on)}${noteFor(p)}` : `Staying put · back ${O.day(p.raw.outreach_hold_until)}`,
+        `<button class="oc-mini" onclick="bvpOutcomes.backOnOutreach('${p.id}', outcomeSaved)">Put back now</button>`)), false);
+}
+function noteFor(p) {
+  const o = bvpOutcomes.list.find(x => x.outcome === 'follow_up' && String(x.policy_id) === p.id);
+  return o && o.note ? ' · ' + escH(o.note) : '';
 }
 
 document.addEventListener('DOMContentLoaded', function(){
@@ -931,14 +1017,14 @@ Estimated monthly savings if they switch: $${moSav}
 Estimated annual savings: $${annSav}
 ${window.BVP_LOA ? '' : `Opportunity LTV: $${Math.round(p.renNPV || 0).toLocaleString()}
 `}Policy duration: Year ${p.duration || 'N/A'}${p.gi && p.gi.hasRight ? `
-State GI right: ${p.gi.ruleName} — ${bvpGIStatusText(p.gi)}. (Agent note: aim to complete an underwritten application before the GI window opens; do not mention commissions to the client.)` : ''}`;
+State GI right: ${p.gi.ruleName} — ${bvpGIStatusText(p.gi)} (Agent note: ${p.gi.noUnderwriting ? '' : 'aim to complete an underwritten application before the GI window opens; '}do not mention commissions to the client.)` : ''}`;
 }
 
 function showToast(msg) {
   const t = document.getElementById('copy-toast');
   t.textContent = msg || 'Copied to clipboard ✓';
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2000);
+  clearTimeout(showToast._t); showToast._t = setTimeout(() => t.classList.remove('show'), String(msg || '').length > 30 ? 4500 : 2000);
 }
 
 // ── EMAIL COMPOSER ─────────────────────────────────────────────────────
@@ -1609,7 +1695,13 @@ async function initFromSupabase() {
     return initAgencyMode();
   }
 
+  await loadMyBook();
+}
+
+// Loads (or reloads, after an outcome is recorded) the agent's own schedule.
+async function loadMyBook() {
   bvpBook = await bvpGetActiveBook(bvpSession.user.id);
+  await Promise.all([bvpOutcomes.load(bvpSession.user.id), bvpLoadCarriers()]);
 
   if (bvpBook) {
     if (bvpBook.savings_pct) {
@@ -1646,6 +1738,7 @@ async function initFromSupabase() {
           dob:      p.dob,
           gi:       p.gi,
           giRenNPV: p.gi_ren_npv,
+          raw:      p,
         });
       });
 
@@ -1720,8 +1813,11 @@ async function initAgencyMode() {
       dob:      p.dob,
       gi:       p.gi,
       giRenNPV: p.gi_ren_npv,
+      raw:      p,
     });
   }));
+
+  await Promise.all([bvpOutcomes.load(agencyRoster.map(m => m.user_id)), bvpLoadCarriers()]);
 
   const withBooks = results.filter(r => r.policies.length).length;
   const bnEl = document.getElementById('book-name');
