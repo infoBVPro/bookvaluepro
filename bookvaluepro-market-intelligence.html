@@ -147,6 +147,9 @@ body { font-family: var(--sans); color: var(--text); background: var(--light-bg)
 .mi-gi td:first-child { white-space: nowrap; }
 .mi-gi .mi-gi-details { min-width: 280px; color: var(--text); }
 .mi-gi .mi-gi-details b { color: var(--deep); font-weight: 600; }
+.mi-gi a.mi-gi-reg { color: var(--deep); text-decoration: underline; text-underline-offset: 2px; }
+.mi-gi a.mi-gi-reg:hover { opacity: .8; }
+.mi-gi .mi-gi-cite { font-size: 11px; color: var(--text-muted); white-space: normal; max-width: 180px; }
 
 /* state & county lookup */
 .mi-lookup { display: flex; flex-direction: column; gap: 12px; border-top: 1px dashed var(--border); padding-top: 12px; }
@@ -1072,9 +1075,18 @@ function giRulesHTML() {
   const rows = miGIRules.slice()
     .sort((a, b) => String(stName(a.state)).localeCompare(String(stName(b.state))) || (_BVP_GI_RULE_ORDER[a.rule_code] ?? 9) - (_BVP_GI_RULE_ORDER[b.rule_code] ?? 9));
   if (!rows.length) return '<span class="mi-hint">No state rules are loaded yet.</span>';
+  // State name links to the state's regulation text (new tab) when regulation_url is filled in.
+  const stCell = r => {
+    const name = `<b>${esc(stName(r.state))}</b>`;
+    const url = String(r.regulation_url || '').trim();
+    if (!/^https:\/\//i.test(url)) return name;
+    const tip = r.regulation_cite ? `${r.regulation_cite} — opens in a new tab` : 'State regulation — opens in a new tab';
+    return `<a class="mi-gi-reg" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${name}<span aria-hidden="true"> ↗</span></a>`
+      + (r.regulation_cite ? `<div class="mi-gi-cite">${esc(r.regulation_cite)}</div>` : '');
+  };
   const details = r => bvpGIRuleDetails(r).map(x => `<b>${esc(x.label)}:</b> ${esc(x.text)}`).join('<br>') || '—';
   return `<div class="mi-table-wrap"><table class="mi-table mi-gi"><thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Plans</th><th scope="col">Carriers</th><th scope="col">Details</th></tr></thead><tbody>`
-    + rows.map(r => `<tr><td><b>${esc(stName(r.state))}</b></td><td>${esc(r.rule_name || r.rule_code)}${r.needs_review ? ' <span class="mi-hint">(unconfirmed)</span>' : ''}</td>`
+    + rows.map(r => `<tr><td>${stCell(r)}</td><td>${esc(r.rule_name || r.rule_code)}${r.needs_review ? ' <span class="mi-hint">(unconfirmed)</span>' : ''}</td>`
       + `<td>${esc(BVP_GI_PLAN_LABELS[r.plan_eligibility] || r.plan_eligibility || '—')}</td><td>${esc(BVP_GI_CARRIER_LABELS[r.carrier_scope] || r.carrier_scope || '—')}</td><td class="mi-gi-details">${details(r)}</td></tr>`).join('')
     + '</tbody></table></div>';
 }
