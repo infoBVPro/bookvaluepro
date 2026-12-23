@@ -1048,27 +1048,17 @@ const MI_STATE_NAMES = {
   PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',
   VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming',
 };
-const MI_GI_PLANS = {
-  same_plan: 'Same plan letter the client has now',
-  equal_or_lesser: 'A plan with equal or lesser benefits',
-  any_plan: 'Any plan',
-  plan_a_only: 'Plan A only',
-  crosswalk: "Plan switches allowed by the state's plan chart",
-};
-const MI_GI_CARRIERS = {
-  any_carrier: 'Any carrier',
-  same_company: "Client's current company only",
-  same_carrier_group: 'Current carrier or its affiliates',
-  same_carrier_group_then_any_fallback: "Current carrier or an affiliate; any carrier if neither sells the client's plan",
-};
-const MI_GI_ORDER = { continuous: 0, birthday: 1, anniversary: 2, annual_month: 3, plan_conversion: 4 };
+// Rules, wording and order come from the shared helpers in bvp-supabase.js
+// (bvpGetGIRuleList, BVP_GI_PLAN_LABELS, BVP_GI_CARRIER_LABELS, bvpGIRuleDetails),
+// the same ones the Underwriting Assistant uses.
 let miGIRules = null, miGIErr = null, miGILoading = false;
 async function loadGIRules() {
   if (miGIRules || miGILoading) return;
   miGILoading = true;
-  const { data, error } = await bvp.from('state_gi_rules').select('*').eq('is_active', true);
+  let list = null;
+  try { list = await bvpGetGIRuleList(); } catch (e) { console.warn('state_gi_rules:', e.message || e); }
   miGILoading = false;
-  if (error) miGIErr = error.message || 'error'; else miGIRules = data || [];
+  if (!list) miGIErr = 'error'; else miGIRules = list;
   render();
 }
 function giRulesHTML() {
@@ -1077,49 +1067,15 @@ function giRulesHTML() {
     loadGIRules();
     return '<span class="mi-hint">Loading state rules…</span>';
   }
-  const today = todayISO();
   const stName = c => MI_STATE_NAMES[String(c || '').toUpperCase()] || c;
-  const rows = miGIRules
-    .filter(r => r.state && (!r.rule_end_date || String(r.rule_end_date).slice(0, 10) >= today))
-    .sort((a, b) => String(stName(a.state)).localeCompare(String(stName(b.state))) || (MI_GI_ORDER[a.rule_code] ?? 9) - (MI_GI_ORDER[b.rule_code] ?? 9));
+  // Ended rules are already left out; list states by name, each state's rules by type.
+  const rows = miGIRules.slice()
+    .sort((a, b) => String(stName(a.state)).localeCompare(String(stName(b.state))) || (_BVP_GI_RULE_ORDER[a.rule_code] ?? 9) - (_BVP_GI_RULE_ORDER[b.rule_code] ?? 9));
   if (!rows.length) return '<span class="mi-hint">No state rules are loaded yet.</span>';
-  const details = r => {
-    const L = [];
-    const who = [];
-    if (r.min_age != null && r.max_age != null) who.push(`ages ${r.min_age}–${r.max_age}`);
-    else if (r.min_age != null) who.push(`age ${r.min_age}+`);
-    else if (r.max_age != null) who.push(`age ${r.max_age} or younger`);
-    if (r.requires_current_medsupp) who.push('must have a Medicare Supplement now');
-    if (r.min_continuous_coverage_months) who.push(`current policy in force ${r.min_continuous_coverage_months}+ months`);
-    if (r.max_coverage_gap_days) who.push(`no gap in coverage over ${r.max_coverage_gap_days} days`);
-    if (who.length) L.push(`<b>Who qualifies:</b> ${esc(who.join('; '))}`);
-    if (+r.early_application_days > 0) L.push(`<b>Apply early:</b> up to ${+r.early_application_days} days before the window opens`);
-    // Coverage start, said as what's allowed: "on or after the birthday, up to 60 days after the application is signed".
-    if (r.effective_not_before === 'first_of_next_month') L.push('<b>Coverage starts:</b> 1st of the month after the application is signed');
-    else {
-      const nb = { birthday: 'on or after the birthday', birthday_minus_30: 'no earlier than 30 days before the birthday' }[r.effective_not_before];
-      const after = r.max_effective_days_after_app;
-      const parts = [nb, after && `up to ${after} days after the application is signed`].filter(Boolean);
-      if (parts.length) L.push(`<b>Coverage can start:</b> ${esc(parts.join(', '))}`);
-    }
-    if (r.plan_eligibility === 'crosswalk' && r.plan_crosswalk) {
-      try {
-        const cw = typeof r.plan_crosswalk === 'string' ? JSON.parse(r.plan_crosswalk) : r.plan_crosswalk;
-        const groups = {};
-        Object.entries(cw).forEach(([from, to]) => { const k = [].concat(to).join(', '); (groups[k] = groups[k] || []).push(from); });
-        L.push(`<b>Plan chart:</b> ${Object.entries(groups).map(([to, from]) => `${esc(from.join(', '))} → ${esc(to)}`).join('; ')}`);
-      } catch (e) {}
-    }
-    if (r.rule_effective_date && String(r.rule_effective_date).slice(0, 10) > today) L.push(`<b>Starts:</b> ${fmtDate(r.rule_effective_date)}`);
-    if (r.rule_end_date) L.push(`<b>Ends:</b> ${fmtDate(r.rule_end_date)}`);
-    if (r.exclusions) L.push(`<b>Exclusions:</b> ${esc(r.exclusions)}`);
-    if (r.documentation_required) L.push(`<b>Documents:</b> ${esc(r.documentation_required)}`);
-    if (r.notes) L.push(`<b>Note:</b> ${esc(r.notes)}`);
-    return L.join('<br>') || '—';
-  };
+  const details = r => bvpGIRuleDetails(r).map(x => `<b>${esc(x.label)}:</b> ${esc(x.text)}`).join('<br>') || '—';
   return `<div class="mi-table-wrap"><table class="mi-table mi-gi"><thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Plans</th><th scope="col">Carriers</th><th scope="col">Details</th></tr></thead><tbody>`
     + rows.map(r => `<tr><td><b>${esc(stName(r.state))}</b></td><td>${esc(r.rule_name || r.rule_code)}${r.needs_review ? ' <span class="mi-hint">(unconfirmed)</span>' : ''}</td>`
-      + `<td>${esc(MI_GI_PLANS[r.plan_eligibility] || r.plan_eligibility || '—')}</td><td>${esc(MI_GI_CARRIERS[r.carrier_scope] || r.carrier_scope || '—')}</td><td class="mi-gi-details">${details(r)}</td></tr>`).join('')
+      + `<td>${esc(BVP_GI_PLAN_LABELS[r.plan_eligibility] || r.plan_eligibility || '—')}</td><td>${esc(BVP_GI_CARRIER_LABELS[r.carrier_scope] || r.carrier_scope || '—')}</td><td class="mi-gi-details">${details(r)}</td></tr>`).join('')
     + '</tbody></table></div>';
 }
 

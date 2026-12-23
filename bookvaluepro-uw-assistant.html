@@ -878,77 +878,36 @@ function carrierHasAnyData(carrier) {
 // show up here automatically. Shown above the carrier results for the
 // chosen state.
 let uwGIRules = null; // null = not loaded yet; [] = loaded (or failed)
+// The rules, their wording and their order all come from the shared helpers in
+// bvp-supabase.js (bvpGetGIRuleList, BVP_GI_PLAN_LABELS, BVP_GI_CARRIER_LABELS,
+// bvpGIRuleDetails), the same ones Market Intelligence uses.
 async function uwLoadGIRules() {
   if (uwGIRules) return uwGIRules;
   try {
-    const { data, error } = await bvp.from('state_gi_rules').select('*').eq('is_active', true);
-    if (error) throw error;
-    uwGIRules = data || [];
+    const list = await bvpGetGIRuleList();
+    if (!list) throw new Error('state_gi_rules could not be loaded');
+    uwGIRules = list;
   } catch (e) { console.warn('state_gi_rules:', e.message || e); uwGIRules = []; }
   return uwGIRules;
 }
 
 const _giEsc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-const _giDate = d => { const x = new Date(String(d).slice(0, 10) + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); };
 
 function uwGIRuleLines(r) {
   const L = [];
-  const plans = {
-    same_plan: 'Same plan letter the client has now',
-    equal_or_lesser: 'A plan with equal or lesser benefits',
-    any_plan: 'Any plan',
-    plan_a_only: 'Plan A only',
-    crosswalk: "Plan switches allowed by the state's plan chart (below)",
-  }[r.plan_eligibility];
-  if (plans) L.push(`<b>Plans:</b> ${plans}`);
-  if (r.plan_crosswalk) {
-    try {
-      const cw = typeof r.plan_crosswalk === 'string' ? JSON.parse(r.plan_crosswalk) : r.plan_crosswalk;
-      const groups = {};
-      Object.entries(cw).forEach(([from, to]) => { const k = to.join(', '); (groups[k] = groups[k] || []).push(from); });
-      Object.entries(groups).forEach(([to, from]) => L.push(`<b>From Plan ${from.join(', ')}:</b> to ${to}`));
-    } catch (e) {}
-  }
-  const scope = {
-    any_carrier: 'Any carrier',
-    same_company: "Only with the client's current underwriting company",
-    same_carrier_group: 'Only with the current carrier or its affiliates',
-    same_carrier_group_then_any_fallback: "Current carrier or an affiliate; any carrier if neither sells the client's plan",
-  }[r.carrier_scope];
-  if (scope) L.push(`<b>Carriers:</b> ${scope}`);
-  const who = [];
-  if (r.min_age != null && r.max_age != null) who.push(`ages ${r.min_age}–${r.max_age}`);
-  else if (r.min_age != null) who.push(`age ${r.min_age}+`);
-  else if (r.max_age != null) who.push(`age ${r.max_age} or younger`);
-  if (r.requires_current_medsupp) who.push('must have a Medicare Supplement now');
-  if (r.min_continuous_coverage_months) who.push(`current policy in force ${r.min_continuous_coverage_months}+ months`);
-  if (r.max_coverage_gap_days) who.push(`no gap in coverage over ${r.max_coverage_gap_days} days`);
-  if (who.length) L.push(`<b>Who qualifies:</b> ${who.join('; ')}`);
-  if (r.early_application_days > 0) L.push(`<b>Apply early:</b> up to ${r.early_application_days} days before the window opens`);
-  const after = r.max_effective_days_after_app;
-  // Coverage start, said as what's allowed: "on or after the birthday, up to 60 days after the application is signed".
-  if (r.effective_not_before === 'first_of_next_month') {
-    L.push('<b>Coverage starts:</b> 1st of the month after the application is signed');
-  } else if (r.effective_not_before || after) {
-    const nb = { birthday: 'on or after the birthday', birthday_minus_30: 'no earlier than 30 days before the birthday' }[r.effective_not_before];
-    const parts = [nb, after && `up to ${after} days after the application is signed`].filter(Boolean);
-    if (parts.length) L.push(`<b>Coverage can start:</b> ${parts.join(', ')}`);
-  }
-  if (r.rule_effective_date && new Date(r.rule_effective_date) > new Date()) L.push(`<b>Starts:</b> ${_giDate(r.rule_effective_date)}`);
-  if (r.exclusions) L.push(`<b>Exclusions:</b> ${_giEsc(r.exclusions)}`);
-  if (r.documentation_required) L.push(`<b>Documents:</b> ${_giEsc(r.documentation_required)}`);
-  if (r.notes) L.push(`<b>Note:</b> ${_giEsc(r.notes)}`);
+  const plans = BVP_GI_PLAN_LABELS[r.plan_eligibility];
+  if (plans) L.push(`<b>Plans:</b> ${_giEsc(plans)}`);
+  const scope = BVP_GI_CARRIER_LABELS[r.carrier_scope];
+  if (scope) L.push(`<b>Carriers:</b> ${_giEsc(scope)}`);
+  bvpGIRuleDetails(r).forEach(x => L.push(`<b>${_giEsc(x.label)}:</b> ${_giEsc(x.text)}`));
   return L;
 }
 
 function uwGIPanelHTML(state) {
   if (!state || !uwGIRules) return '';
   const stName = UW_STATE_NAMES[state] || state;
-  const today = new Date().toISOString().slice(0, 10);
-  const order = { continuous: 0, birthday: 1, anniversary: 2, annual_month: 3, plan_conversion: 4 };
-  const rows = uwGIRules
-    .filter(r => r.state === state && (!r.rule_end_date || String(r.rule_end_date).slice(0, 10) >= today))
-    .sort((a, b) => (order[a.rule_code] ?? 9) - (order[b.rule_code] ?? 9));
+  // bvpGetGIRuleList already leaves out ended rules and orders each state's rules by type.
+  const rows = uwGIRules.filter(r => r.state === state);
   let body;
   if (rows.length) {
     body = rows.map(r => `
