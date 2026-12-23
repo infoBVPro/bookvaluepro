@@ -326,6 +326,19 @@ td { padding: 12px 16px; vertical-align: middle; }
   transition: box-shadow 0.2s;
 }
 .field-input:focus { box-shadow: 0 0 0 3px rgba(61,162,114,0.12); }
+/* ── WALKTHROUGH (2026-12-23) ── */
+.panel-header.reviewing { flex-wrap: wrap; }
+.panel-header.reviewing > div:first-child { flex: 1; min-width: 0; }
+.review-bar { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.16); color: #fff; font-size: 13px; }
+.review-bar[hidden] { display: none; }
+.review-bar span { flex: 1 1 130px; }
+.review-bar button { font: inherit; font-size: 13px; font-weight: 600; border-radius: 8px; padding: 7px 13px; cursor: pointer; border: 1px solid rgba(255,255,255,.4); background: transparent; color: #fff; }
+.review-bar button.main { background: #fff; color: #0f3d25; border-color: #fff; }
+.review-bar button:focus-visible { outline: 3px solid #7abf9a; outline-offset: 2px; }
+/* On a phone, keep the client panel clear of the side menu. */
+@media (max-width: 640px) { .detail-panel { width: calc(100vw - 64px); } }
+.attn-banner button.main { background: #6b4a00; border-color: #6b4a00; color: #fff; }
+
 /* ── NEEDS ATTENTION (2026-11-30) ── */
 .attn-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; line-height: 1.45; background: #fff8e6; border: 1px solid #f0d9a6; color: #6b4a00; }
 .attn-banner[hidden] { display: none; }
@@ -1046,6 +1059,7 @@ body { padding-left: 64px; }
         <div class="panel-subtitle" id="panel-subtitle"></div>
       </div>
       <button class="panel-close" onclick="closePanel()">✕</button>
+      <div class="review-bar" id="review-bar" hidden></div>
     </div>
     <div class="panel-body" id="panel-body">
       <!-- populated by JS -->
@@ -1110,6 +1124,8 @@ let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
     const wantClient = new URLSearchParams(location.search).get('client');
     const match = wantClient && allClients.find(c => String(c.id) === wantClient);
     if (match) openPanel(match.id);
+    // Opened from the upload summary ("Walk me through them").
+    else if (qs.get('review')) startReview();
   } else {
     document.getElementById('loading-state').innerHTML = '<div>📂</div><div>No book uploaded yet. <a href="bookvaluepro-upload.html" style="color:var(--emerald)">Upload your book →</a></div>';
   }
@@ -1141,6 +1157,7 @@ function renderAttentionBanner() {
   const parts = [];
   if (nFix) parts.push(`<span><strong>${nFix} client${nFix > 1 ? 's need' : ' needs'} fixing</strong> and ${nFix > 1 ? "aren't" : "isn't"} counted in your book value yet.</span> <button type="button" onclick="showAttention('fix')">Show ${nFix > 1 ? 'them' : 'it'}</button>`);
   if (nCheck) parts.push(`<span><strong>${nCheck} client${nCheck > 1 ? 's have' : ' has'} something to check</strong>, like a premium that may not be monthly.</span> <button type="button" onclick="showAttention('check')">Show ${nCheck > 1 ? 'them' : 'it'}</button>`);
+  if (!BVP_READ_ONLY) parts.unshift(`<button type="button" class="main" onclick="startReview()">Walk me through ${nFix + nCheck === 1 ? 'it' : 'them'}</button>`);
   b.innerHTML = parts.join('<span style="flex-basis:100%;height:0"></span>');
   b.hidden = false;
 }
@@ -1171,6 +1188,68 @@ async function bulkMissing(action) {
   renderAttentionBanner();
   applyFilters();
   showExportToast(action === 'lapsed' ? `${ids.length} marked as lapsed` : `${ids.length} kept as active`);
+}
+
+// ── WALKTHROUGH (2026-12-23) ──────────────────────────────────────────
+// Goes through the flagged clients one at a time in the client panel: the ones
+// that need fixing first (opened ready to edit), then the ones to check.
+let review = null; // { ids, i } while it's running
+const needsLook = c => !!c && c.status !== 'lapsed' && (attnFix(c) || attnCheck(c));
+
+function startReview() {
+  if (BVP_READ_ONLY) return;
+  const inOrder = keep => allClients.filter(keep).sort((a, b) => (a.policy_idx || 0) - (b.policy_idx || 0));
+  const ids = [...inOrder(attnFix), ...inOrder(attnCheck)].map(c => c.id);
+  if (!ids.length) return;
+  review = { ids, i: 0 };
+  showReviewClient();
+}
+function showReviewClient() {
+  const c = allClients.find(x => x.id === review.ids[review.i]);
+  if (!c) return;
+  openPanel(c.id);
+  if (attnFix(c)) toggleEdit(true);
+  const panel = document.getElementById('detail-panel');
+  panel.scrollTop = 0;
+  // Bring the first problem field into view.
+  const el = editMode && c._issues.fix.map(x => document.getElementById('edit-' + x.field)).find(Boolean);
+  if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }
+}
+// What's typed in the panel, to notice changes that weren't saved.
+let _reviewForm = '';
+const panelFormValues = () => [...document.querySelectorAll('#panel-body input, #panel-body select')].map(x => x.id + '=' + x.value).join('|');
+
+function reviewStep(by) {
+  if (!review) return;
+  if (editMode && panelFormValues() !== _reviewForm && !confirm("You haven't saved your changes to this client. Move on without saving them?")) return;
+  // Later clients that no longer have a problem are skipped (for example, the
+  // other half of a duplicate that was just removed).
+  if (by > 0) {
+    review.ids = review.ids.filter((id, k) => k <= review.i || needsLook(allClients.find(c => c.id === id)));
+    if (review.i + 1 >= review.ids.length) return finishReview();
+  }
+  review.i = Math.max(0, review.i + by);
+  showReviewClient();
+}
+function finishReview() {
+  const fix = allClients.filter(attnFix).length, check = allClients.filter(attnCheck).length;
+  closePanel();
+  showExportToast(fix ? `${fix} client${fix > 1 ? 's' : ''} still need${fix > 1 ? '' : 's'} fixing and ${fix > 1 ? "aren't" : "isn't"} counted yet`
+    : check ? `All fixed. ${check} client${check > 1 ? 's' : ''} still flagged to check`
+    : 'All set. Every client is counted');
+}
+function renderReviewBar() {
+  const bar = document.getElementById('review-bar'), head = bar.parentElement;
+  const on = !!review && !!activeClient && review.ids[review.i] === activeClient.id;
+  bar.hidden = !on;
+  head.classList.toggle('reviewing', on);
+  if (!on) { bar.innerHTML = ''; return; }
+  const c = activeClient, open = needsLook(c);
+  const last = !review.ids.slice(review.i + 1).some(id => needsLook(allClients.find(x => x.id === id)));
+  const next = open && attnFix(c) ? (last ? 'Finish later' : 'Skip for now') : (last ? 'Done' : 'Next →');
+  bar.innerHTML = `<span role="status">${open ? '' : '✓ All set. '}Client ${review.i + 1} of ${review.ids.length}</span>
+    ${review.i > 0 ? '<button type="button" onclick="reviewStep(-1)">Back</button>' : ''}
+    <button type="button" class="${open && attnFix(c) ? '' : 'main'}" onclick="reviewStep(1)">${next}</button>`;
 }
 
 function showAttention(kind) {
@@ -1449,6 +1528,7 @@ function closePanel() {
   document.getElementById('panel-overlay').classList.remove('active');
   document.body.style.overflow = '';
   activeClient = null; editMode = false;
+  review = null;
 }
 function closePanelOnOverlay(e) {
   if (e.target === document.getElementById('panel-overlay')) closePanel();
@@ -1567,10 +1647,16 @@ async function removeClient() {
   allClients = allClients.filter(x => x.id !== id);
   filtered = filtered.filter(x => x.id !== id);
   refreshIssues();
+  const r = review;
   closePanel();
   renderAttentionBanner();
   applyFilters();
   showExportToast(`${name} removed`);
+  // Removed during the walkthrough: carry on with the next flagged client.
+  if (r) {
+    r.ids = r.ids.filter((x, k) => x !== id && (k < r.i || needsLook(allClients.find(c => c.id === x))));
+    if (r.i < r.ids.length) { review = r; showReviewClient(); }
+  }
 }
 
 // Remove all clients: one confirmation, typing DELETE.
@@ -1844,6 +1930,7 @@ function renderPanel() {
     </div>`}
   `;
 
+  renderReviewBar();
   document.getElementById('btn-save').style.display   = editMode ? 'flex' : 'none';
   document.getElementById('btn-cancel').style.display = editMode ? 'block' : 'none';
   document.getElementById('edit-toggle').style.display = editMode ? 'none' : 'block';
@@ -1895,6 +1982,7 @@ async function recomputeClient(row) {
 function toggleEdit(on) {
   editMode = on;
   renderPanel();
+  _reviewForm = panelFormValues();
 }
 
 async function clearPriorityOverride() {
