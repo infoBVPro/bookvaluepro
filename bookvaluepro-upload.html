@@ -382,12 +382,6 @@ main {
 .mode-q { font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 8px; }
 .mode-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--ink-2); }
 .mode-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.mode-cols { display: grid; gap: 8px; }
-.mode-cols label { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
-.mode-cols em { font-style: normal; color: var(--ink-3); }
-.mode-cols select { font: inherit; font-size: 13px; padding: 7px 10px; border: 1.5px solid var(--cream-2); border-radius: 8px; background: #fff; min-width: 210px; }
-.mode-note { font-size: 12.5px; line-height: 1.45; color: #6b4a00; background: #fff8e6; border: 1px solid #f0d9a6; border-radius: 8px; padding: 8px 11px; margin-top: 10px; }
-.mode-note:empty { display: none; }
 .mode-hint { font-size: 12px; color: var(--ink-3); margin-top: 8px; line-height: 1.45; }
 
 /* ── FIELD MAPPING ── */
@@ -763,17 +757,18 @@ footer {
 .carrier-map-select:focus { border-color: var(--accent-2); }
 .carrier-map-select.selected { border-color: #b8e0cc; color: var(--accent); }
 
-.carrier-generic-note {
-  font-size: 12px;
-  color: var(--ink-3);
-  margin-top: 10px;
-  padding: 10px 14px;
+.carrier-note {
+  font-size: 13px;
+  color: var(--ink-2);
+  margin-bottom: 16px;
+  padding: 12px 16px;
   background: #fdf8f0;
   border: 1px solid #f0ddb4;
   border-radius: 8px;
-  line-height: 1.5;
+  line-height: 1.6;
 }
-.carrier-generic-note strong { color: var(--gold); }
+.carrier-note p + p { margin-top: 6px; }
+.carrier-note strong { color: var(--ink); }
 
 /* ── RESPONSIVE ── */
 @media (max-width: 600px) {
@@ -878,6 +873,12 @@ body { padding-left: 64px; }
 .rv-val { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .rv-val small { display: block; font-size: 12.5px; font-weight: 400; color: #5b636f; line-height: 1.45; }
 .rv-change { font: inherit; font-size: 12.5px; color: var(--accent); background: none; border: none; text-decoration: underline; cursor: pointer; padding: 2px 0; }
+.rv-edit { grid-column: 1 / -1; background: var(--cream); border-radius: 10px; padding: 11px 13px; margin-top: 6px; font-size: 13px; color: #4a525c; line-height: 1.5; }
+.rv-edit label { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; color: var(--ink); overflow-wrap: anywhere; }
+.rv-edit select { font: inherit; font-size: 13px; padding: 7px 10px; border: 1.5px solid #b9b2a6; border-radius: 8px; background: #fff; max-width: 100%; }
+.rv-edit select:focus-visible { outline: 3px solid rgba(42,133,88,.45); outline-offset: 2px; }
+.rv-edit p { margin-top: 7px; font-size: 12.5px; }
+.rv-body.busy, .rv-foot.busy { opacity: .55; }
 .rv-sub { font-size: 13px; color: #5b636f; padding: 12px 0 8px; border-top: 1px solid var(--cream-2); }
 .rv-client { background: var(--cream); border-radius: 10px; padding: 9px 13px; margin-bottom: 7px; font-size: 12.5px; color: #4a525c; line-height: 1.5; }
 .rv-client div { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600; color: var(--ink); }
@@ -1016,18 +1017,7 @@ body { padding-left: 64px; }
       </div>
       <div class="sheet-note" id="sheet-note"></div>
 
-      <!-- How the premiums in this file are paid (2026-11-30) -->
-      <div class="mode-box" id="mode-box">
-        <div class="mode-q" id="mode-q">Is each premium column monthly or annual?</div>
-        <div class="mode-cols" id="mode-cols">
-          <label id="mode-row-curr"><span>Current premium <em id="mode-col-curr"></em></span><select id="mode-curr"></select></label>
-          <label id="mode-row-comm"><span>Commissionable premium <em id="mode-col-comm"></em></span><select id="mode-comm"></select></label>
-        </div>
-        <div class="mode-note" id="mode-note" role="status"></div>
-        <div class="mode-hint" id="mode-hint">Amounts are converted to monthly when you upload.</div>
-      </div>
-
-      <!-- No plan column: one plan for the whole file (2026-12-04) -->
+      <!-- One plan for the whole file, when it has no usable plan column -->
       <div class="mode-box" id="plan-box" style="display:none">
         <div class="mode-q" id="plan-q">Your file has no plan column. Which plan are these clients on?</div>
         <select id="file-plan-select" aria-labelledby="plan-q" style="font:inherit;font-size:13px;padding:7px 10px;border:1.5px solid var(--cream-2);border-radius:8px;background:#fff;">
@@ -1049,7 +1039,10 @@ body { padding-left: 64px; }
     <!-- Carrier mapping (Step 3) -->
     <div class="carrier-mapping-section" id="carrier-mapping-section">
       <div class="section-label">Match your carriers</div>
-      <div class="carrier-mapping-intro" id="carrier-mapping-intro"></div>
+      <div class="carrier-note">
+        <p><span id="carrier-mapping-intro"></span> <span id="carrier-generic-hint">Choose <strong id="generic-carrier-label">Generic</strong> if yours isn't listed.</span></p>
+        <p><strong>A carrier being listed doesn't mean we have its commission rates.</strong> We have street-level rates for some of the top carriers and use standard rates for the rest. You can review or change your rates on the Commissions page.</p>
+      </div>
 
       <!-- Single-carrier selector (when no carrier column) -->
       <div class="carrier-single-wrap" id="carrier-single-wrap">
@@ -1062,10 +1055,6 @@ body { padding-left: 64px; }
       <!-- Multi-carrier grid (when carrier column exists) -->
       <div class="carrier-map-grid" id="carrier-map-grid">
         <!-- populated by JS -->
-      </div>
-
-      <div class="carrier-generic-note">
-        <strong>Don't see your carrier?</strong> Choose <strong id="generic-carrier-label">Generic</strong>. Those clients are valued with standard commission rates until your carrier is added.
       </div>
     </div>
 
@@ -1701,12 +1690,12 @@ function rowPlan(row, oddPlans) {
   return !col || (oddPlans && !bvpPlanCanon(raw)) ? (document.getElementById('file-plan-select').value || 'G') : raw;
 }
 
-// Works out the likeliest setting for each column. Returns { curr, comm, why }.
+// Works out the likeliest setting for each column. Returns { curr, comm, why: { curr, comm } }.
 function guessPremiumModes() {
   const rows = state.rows || [], scheme = rowModeScheme();
   const has = k => !!state.mappings[PREM_COLS[k]];
   const base = k => state.mappings['PremiumMode'] ? 'row' : (modeFromHeader(state.mappings[PREM_COLS[k]]) || 'monthly');
-  const set = { curr: base('curr'), comm: base('comm') }, why = [];
+  const set = { curr: base('curr'), comm: base('comm') }, why = {};
   const name = { curr: 'current', comm: 'commissionable' };
   const money = v => '$' + Math.round(v).toLocaleString();
   const oddPlans = planColumnUnreadable();
@@ -1717,7 +1706,7 @@ function guessPremiumModes() {
       const hit = [[12, 'annual'], [6, 'semiannual'], [3, 'quarterly']].find(([n]) => rs.length && rs.filter(x => Math.abs(x / n - 1) < 0.12).length >= rs.length * 0.6);
       if (hit && (set[k] === 'monthly' || set[k] === 'row')) {
         set[k] = hit[1];
-        why.push(`Your ${name[k]} premiums are about ${hit[0]} times the ${name[k === 'curr' ? 'comm' : 'curr']} ones, so we set them to ${BVP_PREMIUM_MODES[hit[1]].label}.`);
+        why[k] = (`Your ${name[k]} premiums are about ${hit[0]} times the ${name[k === 'curr' ? 'comm' : 'curr']} ones, so we read them as ${BVP_PREMIUM_MODES[hit[1]].label}.`);
         break;
       }
     }
@@ -1730,43 +1719,37 @@ function guessPremiumModes() {
     if (over.length <= all.length / 2) return;
     const eg = over[over.length >> 1], plan = bvpPlanCanon(eg.plan);
     set[k] = 'annual';
-    why.push(`Most of your ${name[k]} premiums are too high to be monthly (for example, ${money(eg.amt)}${plan ? ` for Plan ${plan}` : ''}), so we set them to Annual.`);
+    why[k] = (`Most of your ${name[k]} premiums are too high to be monthly (for example, ${money(eg.amt)}${plan ? ` for Plan ${plan}` : ''}), so we read them as Annual.`);
   });
-  ['curr', 'comm'].forEach(k => { if (has(k) && !why.length && set[k] !== 'monthly' && set[k] !== 'row') why.push(`We set ${name[k]} premiums to ${BVP_PREMIUM_MODES[set[k]].label} because of the column name "${state.mappings[PREM_COLS[k]]}".`); });
-  return { ...set, why: why.length ? why.join(' ') + ' Change it if that\'s not right.' : '' };
+  ['curr', 'comm'].forEach(k => { if (has(k) && !why[k] && set[k] !== 'monthly' && set[k] !== 'row') why[k] = (`We read ${name[k]} premiums as ${BVP_PREMIUM_MODES[set[k]].label} because of the column name "${state.mappings[PREM_COLS[k]]}".`); });
+  return { ...set, why };
 }
 
+// How each premium column is read. Worked out from the file, and changed (if it's
+// wrong) in the "Does this look right?" window, not on the page (2026-12-28).
+const premPeriod = { curr: 'monthly', comm: 'monthly', why: {} };
 let _modePresetFor = null, _modeFile = null;
 let _modeTouched = false; // the agent picked a period by hand: a new plan doesn't change it
-['curr', 'comm'].forEach(k => document.getElementById('mode-' + k).addEventListener('change', () => { _modeTouched = true; }));
 // The caps depend on the plan, so check the premiums again when it's picked.
 document.getElementById('file-plan-select').addEventListener('change', () => {
   if (_modeTouched) return;
   _modePresetFor = null;
-  updateModeBox();
+  updatePremPeriods();
 });
-function updateModeBox() {
-  const m = state.mappings, modeCol = m['PremiumMode'];
+function updatePremPeriods() {
+  const m = state.mappings;
   // A new file starts from Plan G again, not the plan picked for the last one.
   if (state.rows !== _modeFile) { _modeFile = state.rows; _modePresetFor = null; document.getElementById('file-plan-select').value = 'G'; }
-  const key = [state.fileName, (state.rows || []).length, m['CurrPremium'], m['CommPremium'], modeCol].join('|');
-  if (key !== _modePresetFor) {
-    _modePresetFor = key;
-    _modeTouched = false;
-    const g = guessPremiumModes();
-    ['curr', 'comm'].forEach(k => {
-      const col = m[PREM_COLS[k]];
-      document.getElementById('mode-row-' + k).style.display = col ? '' : 'none';
-      document.getElementById('mode-col-' + k).textContent = col ? `(your "${col}" column)` : '';
-      const sel = document.getElementById('mode-' + k);
-      sel.innerHTML = (modeCol ? '<option value="row">Use each row\'s payment mode</option>' : '')
-        + Object.entries(BVP_PREMIUM_MODES).map(([v, o]) => `<option value="${v}">${o.label}</option>`).join('');
-      sel.value = g[k];
-    });
-    document.getElementById('mode-note').textContent = g.why;
-  }
-  document.getElementById('mode-hint').textContent = (modeCol ? `If your premiums are all stated the same way no matter how clients pay, choose that instead of the payment mode. Rows with no payment mode are read as monthly. ` : '')
-    + 'Amounts are converted to monthly when you upload.';
+  const key = [state.fileName, (state.rows || []).length, m['CurrPremium'], m['CommPremium'], m['PremiumMode']].join('|');
+  if (key === _modePresetFor) return;
+  _modePresetFor = key;
+  _modeTouched = false;
+  Object.assign(premPeriod, guessPremiumModes());
+}
+function setPremPeriod(k, value) {
+  premPeriod[k] = value;
+  premPeriod.why = {}; // the explanation was for our own choice
+  _modeTouched = true;
 }
 
 // A plan column that doesn't say which plan ("Medicare Supplement"): ask for one.
@@ -1786,7 +1769,7 @@ function updatePlanBox() {
 
 async function validateAndUpdate() {
   if (uploadType === 'leads') return validateLeads();
-  updateModeBox();
+  updatePremPeriods();
   updatePlanBox();
   const missing = REQUIRED_FIELDS.filter(f => !state.mappings[f.key]);
 
@@ -1871,7 +1854,7 @@ async function buildCarrierMappingUI() {
       (state.rows || []).map(r => (r[companyCol] || '').trim()).filter(Boolean)
     )].sort();
 
-    intro.innerHTML = `We found <strong>${uniqueCarriers.length} carrier name${uniqueCarriers.length !== 1 ? 's' : ''}</strong> in your file. Pick the matching carrier for each one so the right commission rates are used.`;
+    intro.innerHTML = `We found <strong>${uniqueCarriers.length} carrier name${uniqueCarriers.length !== 1 ? 's' : ''}</strong> in your file. Pick the matching carrier for each one.`;
 
     // Only rebuild if carriers have changed
     const existingKeys = [...grid.querySelectorAll('.carrier-map-row')].map(r => r.dataset.carrier);
@@ -2150,13 +2133,15 @@ async function _doUpload() {
 
     showParsing(true, 'Building policy records…');
     const badStates = []; // rows whose state isn't a recognized US state / DC
-    // How each premium column is stated (see guessPremiumModes).
-    const currMode = document.getElementById('mode-curr').value || 'monthly';
-    const commMode = document.getElementById('mode-comm').value || 'monthly';
     const modeScheme = rowModeScheme();
     const oddPlans = planColumnUnreadable();
 
-    const policies = (state.rows || []).map((row, i) => {
+    // Run again when the agent changes monthly / annual in the summary window.
+    const buildPolicies = () => {
+    badStates.length = 0;
+    // How each premium column is stated (see guessPremiumModes).
+    const currMode = premPeriod.curr, commMode = premPeriod.comm;
+    return (state.rows || []).map((row, i) => {
       const carrier    = resolveCarrier(row);
       const issues     = {}; // raw text of values that couldn't be read (shown on the Clients page)
       const rawOf      = key => { const v = mapped(row, key); return v == null ? '' : String(v).trim(); };
@@ -2230,16 +2215,18 @@ async function _doUpload() {
         ren_npv:         null,
       };
     });
+    };
+    let policies = buildPolicies();
 
     // Before anything is saved: show the agent how the file was read (2026-12-23).
     if (policies.length) {
       showParsing(true, 'Checking how your file was read…');
       const review = await buildReview(policies, oddPlans);
       showParsing(false);
-      const answer = await askReview(review);
+      const answer = await askReview(review, () => buildReview(policies = buildPolicies(), oddPlans));
       if (answer !== 'save') {
-        const where = { columns: 'mapping-grid', premiums: 'mode-box', plan: 'plan-box', carriers: 'carrier-mapping-section' }[answer] || (review.strange ? 'mode-box' : 'mapping-section');
-        showValidation('warning', 'Nothing was saved', ['Check your column matches, the monthly / annual setting for each premium, and the plan and carrier choices above. Then upload again.']);
+        const where = { columns: 'mapping-grid', plan: 'plan-box', carriers: 'carrier-mapping-section' }[answer] || 'mapping-section';
+        showValidation('warning', 'Nothing was saved', ['Check your column matches and the plan and carrier choices above, then upload again.']);
         btnAnalyze.disabled = false;
         document.getElementById(where).scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
@@ -2339,7 +2326,7 @@ async function buildReview(policies, oddPlans) {
     planPicked: !state.mappings['PlanType'] || oddPlans };
 }
 
-function reviewHTML(r) {
+function reviewHTML(r, editing) {
   const e = bvpEsc, rows = r.rows, n = rows.length;
   const cents = v => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const whole = v => '$' + Math.round(v).toLocaleString('en-US');
@@ -2353,17 +2340,24 @@ function reviewHTML(r) {
     return list.length === 1 ? list[0][0] : list.slice(0, 5).map(([k, v]) => `${k} (${v.toLocaleString()})`).join(', ') + (list.length > 5 ? ` and ${list.length - 5} more` : '');
   };
   const planName = p => { const c = bvpPlanCanon(p.plan_type); return c ? 'Plan ' + c : (p.plan_type ? `"${p.plan_type}"` : 'No plan'); };
-  const row = (label, value, note, jump) => `<div class="rv-row"><div class="rv-label">${label}</div><div class="rv-val">${e(value)}${note ? `<small>${e(note)}</small>` : ''}</div>${jump ? `<button type="button" class="rv-change" data-jump="${jump}" aria-label="Change ${label.toLowerCase()}">Change</button>` : '<span></span>'}</div>`;
-  const premRow = (label, key) => {
+  const row = (label, value, note, jump, edit = '') => `<div class="rv-row"><div class="rv-label">${label}</div><div class="rv-val">${e(value)}${note ? `<small>${e(note)}</small>` : ''}</div>${jump ? `<button type="button" class="rv-change" data-jump="${jump}" aria-label="Change ${label.toLowerCase()}">Change</button>` : '<span></span>'}${edit}</div>`;
+  // Monthly / annual for one premium column, opened by its "Change" link.
+  const periodEdit = k => {
+    if (!editing.has(k)) return '';
+    const opts = (state.mappings['PremiumMode'] ? [['row', "Each row's payment mode"]] : []).concat(Object.entries(BVP_PREMIUM_MODES).map(([v, o]) => [v, o.label]));
+    return `<div class="rv-edit"><label><span>The amounts in your "${e(state.mappings[PREM_COLS[k]])}" column are:</span><select data-period="${k}">${opts.map(([v, t]) => `<option value="${v}"${premPeriod[k] === v ? ' selected' : ''}>${e(t)}</option>`).join('')}</select></label>`
+      + `<p>Everything here updates when you change this. Wrong column? <button type="button" class="rv-change" data-jump="columns">Go back to your columns</button></p></div>`;
+  };
+  const premRow = (label, key, k) => {
     const v = rows.map(p => Number(p[key])).filter(x => x > 0);
     if (!v.length) return row(label, 'None found', 'We couldn\'t read an amount for anyone.', 'columns');
     const mid = middle(v), lo = Math.min(...v), hi = Math.max(...v);
-    return row(label, `${cents(mid)} a month`, (hi - lo > 0.005 ? `From ${cents(lo)} to ${cents(hi)}. ` : '') + `That's about ${whole(mid * 12)} a year.`, 'premiums');
+    return row(label, `${cents(mid)} a month`, (hi - lo > 0.005 ? `From ${cents(lo)} to ${cents(hi)}. ` : '') + `That's about ${whole(mid * 12)} a year.` + (premPeriod.why[k] ? ' ' + premPeriod.why[k] : ''), 'period:' + k, periodEdit(k));
   };
 
   let html = '';
   if (r.strange) {
-    html += `<div class="rv-warn strong"><strong>${r.odd.length.toLocaleString()} of ${many(n, 'client has a premium', 'clients have premiums')} that ${r.odd.length === 1 ? "doesn't" : "don't"} look right for a month.</strong> That usually means a premium column is set to the wrong period, monthly or annual.</div>`;
+    html += `<div class="rv-warn strong"><strong>${r.odd.length.toLocaleString()} of ${many(n, 'client has a premium', 'clients have premiums')} that ${r.odd.length === 1 ? "doesn't" : "don't"} look right for a month.</strong> That usually means a premium column was read as monthly when it's annual, or the other way around. Check the settings below.</div>`;
   }
   const fix = rows.filter(p => p._issues.fix.length).length;
   if (fix) {
@@ -2372,15 +2366,18 @@ function reviewHTML(r) {
   html += '<div>';
   html += row('Clients', n.toLocaleString(), tally(rows.map(p => bvpCarrierDisplay(p.company))), 'carriers');
   html += row('Plan', tally(rows.map(planName)), r.planPicked ? "Your file doesn't say, so this is the plan picked for the whole file." : '', r.planPicked ? 'plan' : 'columns');
-  html += premRow('Typical premium', 'curr_prem');
+  html += premRow('Typical premium', 'curr_prem', 'curr');
   if (!r.loa) {
-    html += premRow('Typical commissionable premium', 'comm_prem');
+    html += premRow('Typical commissionable premium', 'comm_prem', 'comm');
     if (r.commission != null) {
       const notes = [`If every client stays.${fix ? ' Leaves out clients who are missing something.' : ''}`];
       if (r.standard.length) notes.push(`Uses standard rates for ${r.standard.map(c => bvpCarrierDisplay(c)).join(', ')}.`);
       if (r.noRates) notes.push(`No commission rates on file for ${many(r.noRates, 'client', 'clients')}, counted as $0.`);
       html += row('Your commission, next 12 months', 'About ' + whole(r.commission), notes.join(' '));
     }
+  } else if (editing.has('comm')) {
+    // LOA agents don't see commissionable amounts, only how the column was read.
+    html += row('Commissionable premium', premPeriod.comm === 'row' ? "Each row's payment mode" : BVP_PREMIUM_MODES[premPeriod.comm].label, '', 'period:comm', periodEdit('comm'));
   }
   html += '</div>';
 
@@ -2398,23 +2395,55 @@ function reviewHTML(r) {
 }
 
 // Resolves to 'save', 'back', or the setting the agent wants to change
-// ('columns' | 'premiums' | 'plan' | 'carriers'). Esc means go back.
-function askReview(r) {
+// ('columns' | 'plan' | 'carriers'). Esc means go back. Monthly / annual is changed
+// right here: rebuild() works everything out again with the new setting.
+function askReview(r, rebuild) {
   const dlg = document.getElementById('review-dlg'), ok = document.getElementById('rv-ok'), back = document.getElementById('rv-back');
+  const body = document.getElementById('rv-body'), foot = document.getElementById('rv-foot');
   document.getElementById('rv-intro').textContent = `This is how we read ${state.fileName || 'your file'}. Nothing is saved yet.`;
-  const body = document.getElementById('rv-body');
-  body.innerHTML = reviewHTML(r);
-  // When the premiums look wrong, going back is the suggested choice.
-  ok.textContent = r.strange ? 'Save anyway' : 'Looks right, save';
-  ok.classList.toggle('main', !r.strange);
-  back.classList.toggle('main', r.strange);
-  document.getElementById('rv-foot').append(...(r.strange ? [back, ok] : [ok, back]));
-  return new Promise(resolve => {
-    let answer = 'back';
-    ok.onclick = () => { answer = 'save'; dlg.close(); };
+  // When the premiums look wrong, the monthly / annual settings start open.
+  const editing = new Set(r.strange ? ['curr', 'comm'] : []);
+  let busy = false;
+  const setBusy = on => {
+    busy = on; ok.disabled = on;
+    body.classList.toggle('busy', on); foot.classList.toggle('busy', on);
+    body.querySelectorAll('select').forEach(x => { x.disabled = on; });
+  };
+  const render = () => {
+    body.innerHTML = reviewHTML(r, editing);
+    // When the premiums look wrong, going back is the suggested choice.
+    ok.textContent = r.strange ? 'Save anyway' : 'Looks right, save';
+    ok.classList.toggle('main', !r.strange);
+    back.classList.toggle('main', r.strange);
+    foot.append(...(r.strange ? [back, ok] : [ok, back]));
+  };
+  render();
+  return new Promise((resolve, reject) => {
+    let answer = 'back', failed = null;
+    ok.onclick = () => { if (busy) return; answer = 'save'; dlg.close(); };
     back.onclick = () => dlg.close();
-    body.onclick = ev => { const b = ev.target.closest('[data-jump]'); if (b) { answer = b.dataset.jump; dlg.close(); } };
-    dlg.addEventListener('close', () => resolve(answer), { once: true });
+    body.onclick = ev => {
+      const b = ev.target.closest('[data-jump]');
+      if (!b || busy) return;
+      const [to, k] = b.dataset.jump.split(':');
+      if (to !== 'period') { answer = to; dlg.close(); return; }
+      if (!editing.delete(k)) editing.add(k);
+      render();
+      (body.querySelector(`[data-period="${k}"]`) || body.querySelector(`[data-jump="period:${k}"]`))?.focus();
+    };
+    body.onchange = async ev => {
+      const k = ev.target.dataset.period;
+      if (!k || busy) return;
+      setPremPeriod(k, ev.target.value);
+      setBusy(true);
+      try {
+        r = await rebuild();
+        if (dlg.open) render();
+      } catch (err) { failed = err; dlg.close(); }
+      setBusy(false);
+      body.querySelector(`[data-period="${k}"]`)?.focus();
+    };
+    dlg.addEventListener('close', () => failed ? reject(failed) : resolve(answer), { once: true });
     dlg.showModal();
     body.scrollTop = 0;
     body.focus({ preventScroll: true });
@@ -2484,7 +2513,6 @@ function setUploadType(type, { fromUrl = false } = {}) {
   document.getElementById('drop-sub').textContent = t.drop;
   document.getElementById('btn-analyze-label').textContent = t.button;
   document.getElementById('sample-row').style.display = type === 'book' && !hasBook ? '' : 'none';
-  document.getElementById('mode-box').style.display = type === 'book' ? '' : 'none';
   if (type !== 'book') document.getElementById('plan-box').style.display = 'none';
   document.getElementById('source-box').classList.toggle('visible', type === 'leads');
   document.getElementById('required-legend').style.display = type === 'book' ? '' : 'none';
