@@ -1568,8 +1568,11 @@ async function bvpGetPolicies(bookId, opts = {}) {
 //  • Returns fresh row objects every call: callers may change them freely.
 const BVP_RATE_CACHE_PREFIX = 'bvpRates:v1:';
 const BVP_RATE_CACHE_TTL_MS = 10 * 60 * 1000;
+const BVP_RATES_CHANGED_KEY = 'bvp_rates_changed'; // when a rate was last changed in this browser
 
 function bvpClearRateCache() {
+  // Other open tabs keep their own copy: this tells them it's out of date.
+  try { localStorage.setItem(BVP_RATES_CHANGED_KEY, String(Date.now())); } catch (e) { /* storage unavailable */ }
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const k = sessionStorage.key(i);
@@ -1583,7 +1586,8 @@ function _bvpRateCacheGet(key) {
     const raw = sessionStorage.getItem(key);
     if (!raw) return null;
     const c = JSON.parse(raw);
-    if (!c || Date.now() - c.t > BVP_RATE_CACHE_TTL_MS) { sessionStorage.removeItem(key); return null; }
+    const changed = Number(localStorage.getItem(BVP_RATES_CHANGED_KEY)) || 0;
+    if (!c || c.t <= changed || Date.now() - c.t > BVP_RATE_CACHE_TTL_MS) { sessionStorage.removeItem(key); return null; }
     // Compact form: column list + one array per row.
     return c.rows.map(v => { const o = {}; c.cols.forEach((col, i) => { o[col] = v[i]; }); return o; });
   } catch (e) { return null; }
@@ -1711,6 +1715,9 @@ function bvpRateTypeChain(enrollmentType) {
 // Order: the carrier's own rows for the policy's state (preferred type, then
 // its stand-in), then the Generic rows for that same state. Rows are never
 // mixed across states or enrollment types, so one schedule can't overwrite another.
+// The agent's own rates (2026-12-28): a rate changed on the Commissions page always
+// counts, 0% included. Where the carrier has no default schedule of its own, the
+// years the agent didn't change come from the schedule that would apply without them.
 //   pool(carrier, plan) → rows (from bvpIndexRates)
 //   opts.keepZero: return an all-0% schedule instead of moving on (GI types)
 // Returns { rows, source: 'carrier' | 'generic' | 'none', type }.
@@ -1721,11 +1728,28 @@ function bvpFindRateRows(pool, generic, carrier, state, plan, enrollmentType, op
   const tries = [];
   if (carrier) tries.push([carrier, 'carrier']);
   if (generic && generic !== carrier) tries.push([generic, 'generic']);
+  const rowsOf = (c, t) => pool(c, plan).filter(r => r.issued_state === st && r.enrollment_type === t);
+  const usable = rows => rows.length > 0 && (opts.keepZero || rows.some(r => (parseFloat(r.rate) || 0) > 0));
+  const isAgents = r => r.agent_id != null;
   for (const [c, source] of tries) {
     for (const t of types) {
-      const rows = pool(c, plan).filter(r => r.issued_state === st && r.enrollment_type === t);
-      if (!rows.length) continue;
-      if (opts.keepZero || rows.some(r => (parseFloat(r.rate) || 0) > 0)) return { rows, source, type: t };
+      const rows = rowsOf(c, t);
+      if (!rows.some(isAgents)) {
+        if (usable(rows)) return { rows, source, type: t };
+        continue;
+      }
+      if (!rows.every(isAgents)) return { rows, source, type: t };
+      // Only the agent's own rates: fill in the years they didn't set.
+      let base = [];
+      for (const [bc] of tries) {
+        for (const bt of types) {
+          if (base.length || (bc === c && bt === t)) continue;
+          const other = rowsOf(bc, bt);
+          if (!other.every(isAgents) && usable(other)) base = other;
+        }
+      }
+      const set = new Set(rows.map(r => r.duration_yr));
+      return { rows: [...base.filter(r => !set.has(r.duration_yr)), ...rows], source, type: t };
     }
   }
   return { rows: [], source: 'none', type: null };

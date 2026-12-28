@@ -382,6 +382,10 @@ body { padding-left: 64px; }
 
   <!-- TOOLBAR -->
   <div class="toolbar">
+    <select class="filter-select" id="filter-scope" onchange="applyFilters()" aria-label="Which rates to show" style="font-weight:500;">
+      <option value="mine">My clients' rates</option>
+      <option value="all">All rates</option>
+    </select>
     <select class="filter-select" id="filter-state" onchange="applyFilters()">
       <option value="">All states</option>
     </select>
@@ -479,12 +483,14 @@ let bvpSession   = null;
 let allComms     = [];      // raw rows from commission_rates
 let bookCarriers = [];      // {carrier, state} from agent's book
 let currentView  = 'table';
-// Filter state — defaults to Plan G / Underwritten, persisted to localStorage
-const _stored = JSON.parse(localStorage.getItem('bvp_comm_filters') || '{}');
-let filterCarrier = _stored.carrier  || '';
-let filterState   = _stored.state    || '';
-let filterPlan    = _stored.plan     || 'G';
-let filterEnroll  = _stored.enroll   || 'Underwritten';
+// Every visit starts with no filters, showing only the state, carrier, plan and
+// enrollment type combinations the agent's clients have (Josh, 2026-12-28).
+let filterScope   = 'mine';   // 'mine' | 'all'
+let filterCarrier = '';
+let filterState   = '';
+let filterPlan    = '';
+let filterEnroll  = '';
+const clientCombos = new Map(); // "state|carrier" → Map("plan|type" → { plan, type })
 let pendingReset  = null;
 let editingCell   = null;
 
@@ -513,16 +519,26 @@ let editingCell   = null;
     const chip = document.getElementById('book-name');
     if (chip) chip.textContent = (book.policy_count || 0).toLocaleString() + ' clients';
 
-    const { data: policies, error: polErr } = await bvp
-      .from('policies').select('company, issued_state').eq('book_id', book.id);
-    if (polErr) console.error('Commissions: policies', polErr);
+    let policies = [];
+    try {
+      policies = await _bvpFetchAllRows(o => bvp.from('policies')
+        .select('company, issued_state, plan_type, enrollment_type, status', o).eq('book_id', book.id));
+    } catch (polErr) { console.error('Commissions: policies', polErr); }
     const seen = new Set();
-    (policies || []).forEach(p => {
+    policies.forEach(p => {
+      // Lapsed clients are left out, as they are on the Clients page.
+      if (p.status === 'lapsed' || !p.company || !p.issued_state) return;
       const key = `${p.company}|${p.issued_state}`;
-      if (!seen.has(key) && p.company && p.issued_state) {
+      if (!seen.has(key)) {
         seen.add(key);
         bookCarriers.push({ carrier: p.company, state: p.issued_state });
       }
+      // Read the way client values are worked out (bvpEnrichPolicies).
+      const plan = bvpNormalizePlan(p.plan_type);
+      const type = BVP_ENROLLMENT_TYPES.includes(p.enrollment_type) ? p.enrollment_type : 'OpenEnrollment';
+      const ck = `${p.issued_state}|${p.company}`;
+      if (!clientCombos.has(ck)) clientCombos.set(ck, new Map());
+      clientCombos.get(ck).set(`${plan}|${type}`, { plan, type });
     });
   } else {
     const chip = document.getElementById('book-name');
@@ -563,133 +579,73 @@ function buildFilterOptions() {
   while (es.options.length > 1) es.remove(1);
   enrollTypes.forEach(e => { const o = document.createElement('option'); o.value = e; o.textContent = enrollTypeDesc(e); es.appendChild(o); });
 
-  // Reflect current filter state in all dropdowns (handles defaults + persisted values)
+  // Reflect current filter state in all dropdowns
+  document.getElementById('filter-scope').value   = filterScope;
   document.getElementById('filter-carrier').value = filterCarrier;
   document.getElementById('filter-state').value   = filterState;
   document.getElementById('filter-plan').value    = filterPlan;
   document.getElementById('filter-enroll').value  = filterEnroll;
 }
 
-function persistFilters() {
-  localStorage.setItem('bvp_comm_filters', JSON.stringify({
-    carrier: filterCarrier,
-    state:   filterState,
-    plan:    filterPlan,
-    enroll:  filterEnroll,
-  }));
-}
-
 function applyFilters() {
+  filterScope   = document.getElementById('filter-scope').value;
   filterCarrier = document.getElementById('filter-carrier').value;
   filterState   = document.getElementById('filter-state').value;
   filterPlan    = document.getElementById('filter-plan').value;
   filterEnroll  = document.getElementById('filter-enroll').value;
-  persistFilters();
-  renderAll();
-}
-
-function setPlanView(plan) {
-  filterPlan = plan;
-  persistFilters();
   renderAll();
 }
 
 // ── GROUP DATA ────────────────────────────────────────────────────────
-// Groups: state → carrier → plan → enrollment_type → duration rows
-// NOTE: allComms rows are mostly Generic carrier rows (universal fallback).
-// The carrier filter operates on the book's carriers (display carriers),
-// not r.carrier which is usually the generic (fallback) carrier.
+// Groups: state → carrier → plan → enrollment_type → duration rows.
+// Rates come from bvpFindRateRows, the lookup client values use, so what shows
+// here is what the rest of the site calculates with.
+// "My clients' rates" keeps only the plan + enrollment type pairs clients have in
+// that state with that carrier. A carrier / state added by hand has no clients
+// yet, so all of its rates show.
 function groupedRows() {
   const GENERIC = bvpGenericCarrier(); // fallback schedule from the carriers table
-  const bookStates = [...new Set(bookCarriers.map(bc => bc.state))].sort();
 
-  const stateCarriers = new Map();
-  bookCarriers.forEach(bc => {
-    if (!stateCarriers.has(bc.state)) stateCarriers.set(bc.state, new Set());
-    stateCarriers.get(bc.state).add(bc.carrier);
+  // "state|carrier" → Map("plan|type" → Map(year → row)). Agent rates come after
+  // the defaults in allComms, so the later row wins.
+  const byPlace = new Map();
+  allComms.forEach(r => {
+    const place = r.issued_state + '|' + r.carrier, key = (r.plan || 'G') + '|' + r.enrollment_type;
+    if (!byPlace.has(place)) byPlace.set(place, new Map());
+    const m = byPlace.get(place);
+    if (!m.has(key)) m.set(key, new Map());
+    m.get(key).set(r.duration_yr, r);
   });
-
-  // Pre-filter rows by plan and enrollment type (don't filter by carrier here —
-  // carrier filter is applied to display carriers below)
-  const filteredRows = allComms.filter(r => {
-    if (filterPlan   && r.plan            !== filterPlan)   return false;
-    if (filterEnroll && r.enrollment_type !== filterEnroll) return false;
-    return true;
-  });
+  const pool = bvpIndexRates(allComms);
+  const none = new Map();
+  const typeRank = t => { const i = BVP_ENROLLMENT_TYPES.indexOf(t); return i < 0 ? 99 : i; };
 
   const groups = new Map();
-
-  bookStates.forEach(state => {
+  const places = bookCarriers.slice().sort((a, b) => a.state.localeCompare(b.state) || a.carrier.localeCompare(b.carrier));
+  places.forEach(({ state, carrier }) => {
     if (filterState && state !== filterState) return;
+    if (filterCarrier && carrier !== filterCarrier) return;
+    const own = byPlace.get(state + '|' + carrier) || none;
+    const generic = (GENERIC && byPlace.get(state + '|' + GENERIC)) || none;
 
-    // If carrier filter is active, only show that carrier in this state
-    const carriersInState = stateCarriers.get(state) || new Set();
-    const displayCarriers = filterCarrier
-      ? (carriersInState.has(filterCarrier) ? new Set([filterCarrier]) : new Set())
-      : carriersInState;
+    const mine = filterScope === 'mine' && clientCombos.get(state + '|' + carrier);
+    const wanted = (mine ? [...mine.values()]
+      : [...new Set([...own.keys(), ...generic.keys()])].map(k => ({ plan: k.split('|')[0], type: k.split('|')[1] })))
+      .filter(c => (!filterPlan || c.plan === filterPlan) && (!filterEnroll || c.type === filterEnroll));
+    if (!wanted.length) return;
 
-    if (displayCarriers.size === 0) return;
-
-    const carrierMap = new Map();
-
-    // Keys (plan|enrollment|year) that have a carrier-specific row in this state.
-    // Built once per state instead of rescanning every row for every Generic row.
-    const carrierSpecificKeys = new Set();
-    filteredRows.forEach(cr => {
-      if (carriersInState.has(cr.carrier) && cr.issued_state === state)
-        carrierSpecificKeys.add(cr.plan + '|' + cr.enrollment_type + '|' + cr.duration_yr);
+    const planMap = new Map();
+    wanted.sort((a, b) => typeRank(a.type) - typeRank(b.type)).forEach(({ plan, type }) => {
+      const key = plan + '|' + type;
+      const hit = bvpFindRateRows(pool, GENERIC, carrier, state, plan, type, { keepZero: BVP_GI_TYPES.includes(type) });
+      const years = new Map(hit.rows.map(r => [r.duration_yr, r])); // later rows (the agent's) win
+      if (!years.size) (own.get(key) || generic.get(key) || none).forEach((r, y) => years.set(y, r)); // a schedule that's all 0%
+      if (!planMap.has(plan)) planMap.set(plan, new Map());
+      planMap.get(plan).set(type, [...years.values()].sort((a, b) => a.duration_yr - b.duration_yr));
     });
-
-    filteredRows.forEach(r => {
-      const isGeneric  = !!GENERIC && r.carrier === GENERIC;
-      const stateMatch = r.issued_state === state;
-      if (!stateMatch) return;
-      // Only process Generic rows (carrier-specific overrides would have r.carrier set)
-      if (!isGeneric && !carriersInState.has(r.carrier)) return;
-
-      // Generic rows: expand into each display carrier (respecting carrier filter)
-      if (isGeneric) {
-        const hasCarrierSpecific = carrierSpecificKeys.has(r.plan + '|' + r.enrollment_type + '|' + r.duration_yr);
-        if (hasCarrierSpecific) return;
-        displayCarriers.forEach(c => {
-          if (!carrierMap.has(c)) carrierMap.set(c, new Map());
-          const planMap = carrierMap.get(c);
-          const planKey = r.plan || 'G';
-          if (!planMap.has(planKey)) planMap.set(planKey, new Map());
-          const eMap = planMap.get(planKey);
-          if (!eMap.has(r.enrollment_type)) eMap.set(r.enrollment_type, []);
-          const existing = eMap.get(r.enrollment_type);
-          if (!existing.find(e => e.duration_yr === r.duration_yr)) existing.push(r);
-        });
-        return;
-      }
-
-      // Carrier-specific row (agent override or carrier-specific system rate)
-      if (!displayCarriers.has(r.carrier)) return;
-      if (!carrierMap.has(r.carrier)) carrierMap.set(r.carrier, new Map());
-      const planMap = carrierMap.get(r.carrier);
-
-      const planKey = r.plan || 'G';
-      if (!planMap.has(planKey)) planMap.set(planKey, new Map());
-      const eMap = planMap.get(planKey);
-
-      if (!eMap.has(r.enrollment_type)) eMap.set(r.enrollment_type, []);
-      const existing = eMap.get(r.enrollment_type);
-      if (!existing.find(e => e.duration_yr === r.duration_yr)) {
-        existing.push(r);
-      }
-    });
-
-    // Sort duration rows within each enrollment type
-    carrierMap.forEach(planMap => {
-      planMap.forEach(eMap => {
-        eMap.forEach(rows => rows.sort((a, b) => a.duration_yr - b.duration_yr));
-      });
-    });
-
-    if (carrierMap.size > 0) groups.set(state, { state, carriers: carrierMap });
+    if (!groups.has(state)) groups.set(state, { state, carriers: new Map() });
+    groups.get(state).carriers.set(carrier, planMap);
   });
-
   return [...groups.values()];
 }
 
@@ -699,7 +655,10 @@ function renderAll() {
   const groups = groupedRows();
 
   if (groups.length === 0) {
-    container.innerHTML = '<div class="loading-state">No commission data matches your filters.</div>';
+    container.innerHTML = '<div class="loading-state">' + (!bookCarriers.length
+      ? 'Rates for your clients will show here after you upload them, or use "Add carrier / state".'
+      : filterScope === 'mine' ? 'None of your clients match these filters. Choose "All rates" to see every rate for your states and carriers.'
+      : 'No commission data matches your filters.') + '</div>';
     return;
   }
 
@@ -828,7 +787,7 @@ function buildTableView(carrier, state, plan, enrollMap) {
       const idx = (r.duration_yr || 1) - 1;
       if (idx >= 0 && idx < 11) {
         rates[idx]     = parseFloat(r.rate);
-        isOverride[idx] = r.agent_id !== null;
+        isOverride[idx] = r.agent_id !== null && r.carrier === carrier && r.enrollment_type === enrollType; // what Reset can undo
       }
     });
 
@@ -852,7 +811,7 @@ function buildTableView(carrier, state, plan, enrollMap) {
         <div class="row-actions">
           ${isOverride.some(Boolean)
             ? `<button class="btn-reset-row" onclick="promptReset('${carrier}','${state}','${plan}','${enrollType}')">↩ Reset to default</button>`
-            : '<span style="font-size:11px;color:var(--text-muted);">Default</span>'}
+            : `<span style="font-size:11px;color:var(--text-muted);">${rows.length ? 'Default' : 'No rates on file'}</span>`}
         </div>
       </td>`;
     tbody.appendChild(tr);
@@ -888,7 +847,7 @@ function buildGridView(carrier, state, plan, enrollMap) {
       const idx = (r.duration_yr || 1) - 1;
       if (idx >= 0 && idx < 11) {
         rates[idx]      = parseFloat(r.rate);
-        isOverride[idx] = r.agent_id !== null;
+        isOverride[idx] = r.agent_id !== null && r.carrier === carrier && r.enrollment_type === enrollType; // what Reset can undo
       }
     });
 

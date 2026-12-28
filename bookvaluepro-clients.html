@@ -342,6 +342,18 @@ td { padding: 12px 16px; vertical-align: middle; }
 /* ── NEEDS ATTENTION (2026-11-30) ── */
 .attn-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; line-height: 1.45; background: #fff8e6; border: 1px solid #f0d9a6; color: #6b4a00; }
 .attn-banner[hidden] { display: none; }
+
+/* ── PRIORITY KEY (2026-12-28): one line, details on request ── */
+.prio-key { margin-bottom: 14px; font-size: 13px; line-height: 1.5; color: var(--text); }
+.prio-key[hidden], .prio-more[hidden] { display: none; }
+.prio-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
+.prio-line > span { display: inline-flex; align-items: center; gap: 7px; }
+.prio-link { font: inherit; color: var(--forest); background: none; border: none; padding: 2px 0; text-decoration: underline; cursor: pointer; }
+.prio-link:focus-visible { outline: 3px solid rgba(61,162,114,.45); outline-offset: 2px; border-radius: 4px; }
+.prio-more { background: white; border: 1px solid var(--border); border-radius: 10px; padding: 11px 15px; margin-top: 9px; }
+.prio-more p + p { margin-top: 5px; }
+.prio-more p:last-child { color: var(--text-muted); }
+.priority-badge[title] { cursor: help; }
 .attn-banner strong { color: #4a3300; }
 .attn-banner button { font: inherit; font-size: 12.5px; font-weight: 600; border: 1px solid currentColor; background: white; color: inherit; border-radius: 7px; padding: 4px 10px; cursor: pointer; }
 tr.row-fix td:first-child { box-shadow: inset 4px 0 0 #c0392b; }
@@ -684,6 +696,12 @@ body { padding-left: 64px; }
     </div>
     <div class="client-count" id="client-count">— policies</div>
   </div>
+
+  <!-- What the priority levels mean: filled from PRIORITY_INFO -->
+  <section class="prio-key" id="prio-key" aria-label="What the priority levels mean" hidden>
+    <div class="prio-line" id="prio-line"></div>
+    <div class="prio-more" id="prio-more" hidden></div>
+  </section>
 
   <!-- Clients that need fixing or checking (2026-11-30) -->
   <div class="attn-banner" id="attn-banner" hidden></div>
@@ -1115,6 +1133,7 @@ let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
     if (qs.get('attention')) document.getElementById('filter-attention').value = 'any';
     if (qs.get('view') === 'missing') document.getElementById('filter-attention').value = 'missing';
     if (BVP_READ_ONLY) document.getElementById('btn-remove-all').style.display = 'none';
+    setUpPriorityKey();
     renderAttentionBanner();
     applyFilters();
     document.getElementById('loading-state').style.display = 'none';
@@ -1442,11 +1461,36 @@ function renderPagination() {
 }
 
 // ── HELPERS ───────────────────────────────────────────────────────────
+// Same meaning as the "i" notes on the Dashboard cards. `short` is the line at the
+// top of the page; the rest shows under "What's this?" and when hovering over a priority.
+const PRIORITY_INFO = {
+  1: { name: 'Save & Switch', short: 'Quote before renewal', what: 'Likely paying more than they need to, and at a good point to look at a better price.', act: 'Reach out before renewal with a competitive quote.' },
+  2: { name: 'Steady Book',   short: 'No rush, stay in touch', what: 'Usually newer policies. Stable for now, with nothing urgent to do.', act: 'Stay in touch and look for other coverage they may need.' },
+  3: { name: 'Loyalty Watch', short: 'Check in before they shop', what: 'Usually long-time clients, or those who started the policy before 64 or after 75. They could leave if they start shopping.', act: 'Schedule a policy review call before renewal.' },
+};
+function togglePriorityMore(btn) {
+  const box = document.getElementById('prio-more');
+  box.hidden = !box.hidden;
+  btn.setAttribute('aria-expanded', String(!box.hidden));
+  btn.textContent = box.hidden ? "What's this?" : 'Close';
+  sizeTableToScreen();
+}
+function setUpPriorityKey() {
+  const all = [1, 2, 3].map(p => ({ p, ...PRIORITY_INFO[p] }));
+  document.getElementById('prio-line').innerHTML = all.map(i => `<span>${priorityBadge(i.p)}${bvpEsc(i.short)}</span>`).join('')
+    + `<button type="button" class="prio-link" aria-expanded="false" aria-controls="prio-more" onclick="togglePriorityMore(this)">What's this?</button>`;
+  document.getElementById('prio-more').innerHTML = all.map(i => `<p><strong>${bvpEsc(i.name)}:</strong> ${bvpEsc(i.what)} ${bvpEsc(i.act)}</p>`).join('')
+    + '<p>Set from each client\'s age when the policy started and how long they\'ve had it, and updated over time. To change one, open the client and choose Edit.</p>';
+  document.getElementById('prio-key').hidden = false;
+}
+
 function priorityBadge(p, isOverride) {
   const labels = { 1: 'Save & Switch', 2: 'Steady Book', 3: 'Loyalty Watch' };
   const cls    = { 1: 'p1', 2: 'p2', 3: 'p3' };
   const manual = isOverride ? '<span class="badge-manual">✏ Manual</span>' : '';
-  return `<span class="priority-badge ${cls[p] || 'p2'}">P${p} ${labels[p] || ''}${manual}</span>`;
+  const info = PRIORITY_INFO[p];
+  const tip = info ? ` title="${bvpEsc(`${info.name}: ${info.what} What to do: ${info.act}`)}"` : '';
+  return `<span class="priority-badge ${cls[p] || 'p2'}"${tip}>P${p} ${labels[p] || ''}${manual}</span>`;
 }
 function formatDate(d) { return d ? d.substring(0, 10) : '—'; }
 // Payments per year for the Renewal Premium Mode (ren_prem is stored annual).
