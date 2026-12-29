@@ -147,8 +147,27 @@ body { font-family: var(--sans); color: var(--text); background: var(--light-bg)
 .mi-gi td:first-child { white-space: nowrap; }
 .mi-gi .mi-gi-details { min-width: 280px; color: var(--text); }
 .mi-gi .mi-gi-details b { color: var(--deep); font-weight: 600; }
-.mi-gi .mi-gi-comm { min-width: 210px; text-align: center; }
-.mi-gi th.mi-gi-comm { white-space: normal; line-height: 1.35; }
+.mi-gi .mi-gi-comm { min-width: 180px; text-align: center; }
+/* info button and tooltip (same look as the Underwriting Assistant) */
+.mi-info-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor;
+  font-size: 9px; font-weight: 600; font-family: var(--sans); font-style: normal;
+  text-transform: none; letter-spacing: 0; line-height: 1;
+  opacity: 0.45; cursor: help; transition: opacity .15s; flex-shrink: 0;
+  vertical-align: middle; margin-left: 5px; user-select: none;
+}
+.mi-info-btn:hover, .mi-info-btn:focus { opacity: 1; outline: none; }
+#mi-tooltip {
+  position: fixed; z-index: 600; background: #0f1214; color: #fff;
+  border-radius: 10px; padding: 14px 16px; width: 260px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.18); pointer-events: none;
+  opacity: 0; transform: translateY(4px); transition: opacity .15s ease, transform .15s ease;
+  font-family: var(--sans); text-align: left;
+}
+#mi-tooltip.visible { opacity: 1; transform: translateY(0); }
+#mi-tooltip .tt-title { font-size: 12px; font-weight: 600; margin-bottom: 6px; letter-spacing: .01em; }
+#mi-tooltip .tt-body { font-size: 12px; color: rgba(255,255,255,.78); line-height: 1.55; font-weight: 400; }
 .mi-gi a.mi-gi-reg { color: var(--deep); text-decoration: underline; text-underline-offset: 2px; }
 .mi-gi a.mi-gi-reg:hover { opacity: .8; }
 .mi-gi .mi-gi-cite { font-size: 11px; color: var(--text-muted); white-space: normal; max-width: 180px; }
@@ -488,6 +507,7 @@ body { padding-left: 64px; }
 </div>
 
 <div class="mi-toast" id="mi-toast" role="status"></div>
+<div id="mi-tooltip" role="tooltip"><div class="tt-title" id="mi-tt-title"></div><div class="tt-body" id="mi-tt-body"></div></div>
 
 <script>
 // ── MARKET INTELLIGENCE ─────────────────────────────────────────────
@@ -1089,7 +1109,7 @@ function giRulesHTML() {
   // The commissions column is state_gi_rules.commission_paid: Full, Reduced or a short
   // explanation; blank shows —. Everyone sees it, LOA agents included (Dec 28, 2026).
   const details = r => bvpGIRuleDetails(r).map(x => `<b>${esc(x.label)}:</b> ${esc(x.text)}`).join('<br>') || '—';
-  return `<div class="mi-table-wrap"><table class="mi-table mi-gi"><thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Plans</th><th scope="col">Carriers</th><th scope="col">Details</th><th scope="col" class="mi-gi-comm">How are Commissions generally paid on policies issued via state specific GI rule?</th></tr></thead><tbody>`
+  return `<div class="mi-table-wrap"><table class="mi-table mi-gi"><thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Plans</th><th scope="col">Carriers</th><th scope="col">Details</th><th scope="col" class="mi-gi-comm">GI Commission<span class="mi-info-btn" data-tip="giCommission" tabindex="0" role="button" aria-label="About GI Commission" aria-describedby="mi-tooltip">i</span></th></tr></thead><tbody>`
     + rows.map(r => `<tr><td>${stCell(r)}</td><td>${esc(r.rule_name || r.rule_code)}${r.needs_review ? ' <span class="mi-hint">(unconfirmed)</span>' : ''}</td>`
       + `<td>${esc(BVP_GI_PLAN_LABELS[r.plan_eligibility] || r.plan_eligibility || '—')}</td><td>${esc(BVP_GI_CARRIER_LABELS[r.carrier_scope] || r.carrier_scope || '—')}</td><td class="mi-gi-details">${details(r)}</td><td class="mi-gi-comm">${esc(String(r.commission_paid || '').trim() || '—')}</td></tr>`).join('')
     + '</tbody></table></div>';
@@ -1464,6 +1484,52 @@ async function deleteCategory(id) {
   if (error) { document.getElementById('cat-error').textContent = error.message; return; }
   await loadAll(); renderCatRows(); render();
 }
+
+// ── TOOLTIPS (same behavior as the Underwriting Assistant's info buttons) ──
+const MI_TIPS = {
+  giCommission: { title: 'GI Commission', body: "How commissions are generally paid on policies issued through a state-specific guaranteed issue (GI) rule. Full: the carrier's standard commission. Reduced: less than the standard commission. Carriers can differ, so check your carrier's commission schedule." },
+};
+(function initMITooltips() {
+  const tt = document.getElementById('mi-tooltip');
+  const tTitle = document.getElementById('mi-tt-title');
+  const tBody = document.getElementById('mi-tt-body');
+  let pinned = null;
+  const fill = el => {
+    const t = MI_TIPS[el.dataset.tip]; if (!t) return false;
+    tTitle.textContent = t.title; tBody.textContent = t.body; return true;
+  };
+  const place = (x, y) => {
+    tt.style.left = Math.max(8, Math.min(x, window.innerWidth - 276)) + 'px';
+    tt.style.top  = Math.max(8, Math.min(y, window.innerHeight - tt.offsetHeight - 8)) + 'px';
+  };
+  const showAt = el => {
+    if (!fill(el)) return;
+    const r = el.getBoundingClientRect();
+    tt.classList.add('visible');
+    place(r.left, r.bottom + 8);
+  };
+  const hide = () => { tt.classList.remove('visible'); pinned = null; };
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest('.mi-info-btn'); if (!el || pinned) return;
+    if (fill(el)) { tt.classList.add('visible'); place(e.clientX + 14, e.clientY + 14); }
+  });
+  document.addEventListener('mousemove', e => {
+    if (!pinned && e.target.closest('.mi-info-btn')) place(e.clientX + 14, e.clientY + 14);
+  });
+  document.addEventListener('mouseout', e => {
+    if (!pinned && e.target.closest('.mi-info-btn')) tt.classList.remove('visible');
+  });
+  document.addEventListener('focusin', e => { const el = e.target.closest('.mi-info-btn'); if (el) showAt(el); });
+  document.addEventListener('focusout', e => { if (e.target.closest('.mi-info-btn')) hide(); });
+  // Click / tap: keep it open (phones have no hover). Inside a <label>, don't jump to the field.
+  document.addEventListener('click', e => {
+    const el = e.target.closest('.mi-info-btn');
+    if (el) { e.preventDefault(); e.stopPropagation(); if (pinned === el) { hide(); } else { showAt(el); pinned = el; } return; }
+    if (pinned) hide();
+  }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+  window.addEventListener('scroll', () => { if (pinned) hide(); }, { passive: true });
+})();
 
 // ── INIT ──
 document.querySelectorAll('#f-type button').forEach(b => b.onclick = () => setType(b.dataset.type));
