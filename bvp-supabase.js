@@ -763,7 +763,7 @@ async function bvpLoadTeamBooks(roster, onAgent = null, concurrency = 4) {
           r.discountPct = Number(r.book.discount_rate) || 10;
           r.savingsPct = Number(r.book.savings_pct) || 10;
           const raw = await bvpGetPolicies(r.book.id);
-          if (raw.length) r.policies = await bvpEnrichPolicies(member.user_id, raw, r.discountPct, r.savingsPct);
+          if (raw.length) r.policies = await bvpEnrichPolicies(member.user_id, raw, r.discountPct, r.savingsPct, { retentionPct: bvpRetentionPct(r.book) });
         }
       } catch (err) {
         console.error('bvpLoadTeamBooks', member.email, err);
@@ -1808,11 +1808,33 @@ async function bvpResetCommissionRate(agentId, carrier, state, plan, enrollmentT
 }
 
 // ── ASSUMPTIONS ───────────────────────────────────────────────
-async function bvpSaveAssumptions(bookId, discountRate, savingsPct) {
+// extra: { retentionPct, uwBonus } (columns added by migration 20).
+async function bvpSaveAssumptions(bookId, discountRate, savingsPct, extra = {}) {
   if (BVP_READ_ONLY) return; // viewing another agent's book
-  const { error } = await bvp.from('books')
-    .update({ discount_rate: discountRate, savings_pct: savingsPct }).eq('id', bookId);
+  const base = { discount_rate: discountRate, savings_pct: savingsPct };
+  const more = {};
+  if (extra.retentionPct != null) more.retention_pct = extra.retentionPct;
+  if (extra.uwBonus != null) more.uw_bonus = extra.uwBonus;
+  let { error } = await bvp.from('books').update({ ...base, ...more }).eq('id', bookId);
+  if (error && Object.keys(more).length) {
+    // Migration 20 not run yet: still save the two older settings.
+    console.error('bvpSaveAssumptions: retention and UW bonus were not saved. Has migration 20 been run?', error);
+    ({ error } = await bvp.from('books').update(base).eq('id', bookId));
+  }
   if (error) console.error('bvpSaveAssumptions:', error);
+}
+
+// Client retention per year, 50-100 (Josh, 2026-12-29). 100 = nobody leaves, which is
+// what every book used before this setting existed. Pass to bvpEnrichPolicies as
+// { retentionPct: bvpRetentionPct(book) } so every page shows the same LTV.
+function bvpRetentionPct(book) {
+  const n = Number(book && book.retention_pct);
+  return n >= 50 && n <= 100 ? n : 100;
+}
+// Average UW Bonus per underwritten policy, $0-$250. Shown on the Dashboard only, never part of LTV.
+function bvpUwBonus(book) {
+  const n = Number(book && book.uw_bonus);
+  return n > 0 ? Math.min(n, 250) : 0;
 }
 
 // ── NPV CALCULATION (client-side) ────────────────────────────
@@ -1822,7 +1844,9 @@ async function bvpSaveAssumptions(bookId, discountRate, savingsPct) {
 //   already been paid; the next payment is on the next anniversary.
 // Payment k (k = 0 .. years-1) is paid on the (k+1)th anniversary after today,
 //   at duration (current + 1 + k), discounted from TODAY to that date:
-//   value = annual premium × rate(duration) / (1 + r)^(years from today).
+//   value = annual premium × rate(duration) × retention^(years from today) / (1 + r)^(years from today).
+//   Retention compounds: at 90%, 90% of clients are left after 1 year, 81% after 2.
+//   It applies the same way to a kept policy and a switched one.
 // A Save & Switch / renewal takes effect on the NEXT anniversary and restarts at
 //   duration 1 (same payment dates, duration 1, 2, 3 …).
 // Premium units: comm_prem and curr_prem are MONTHLY (as uploaded); ren_prem is
@@ -1885,24 +1909,24 @@ function bvpRateAt(rates, duration) {
 
 // Present value of the payments in `timing`, starting at duration `startDuration`.
 // annualPrem: the ANNUAL premium the commission % applies to.
-function bvpCommissionNPV(annualPrem, rates, startDuration, timing, discountPct = 10) {
-  const r = discountPct / 100;
+function bvpCommissionNPV(annualPrem, rates, startDuration, timing, discountPct = 10, retentionPct = 100) {
+  const r = discountPct / 100, keep = retentionPct / 100;
   let npv = 0;
   timing.payT.forEach((t, k) => {
-    npv += annualPrem * bvpRateAt(rates, startDuration + k) / Math.pow(1 + r, t);
+    npv += annualPrem * bvpRateAt(rates, startDuration + k) * Math.pow(keep, t) / Math.pow(1 + r, t);
   });
   return npv;
 }
 
 // Current LTV: keep the policy; payments continue at the next durations.
-function bvpCalcCurrentNPV(annualCommPrem, timing, commRates, discountPct = 10) {
-  return bvpCommissionNPV(annualCommPrem, commRates, timing.firstPayDuration, timing, discountPct);
+function bvpCalcCurrentNPV(annualCommPrem, timing, commRates, discountPct = 10, retentionPct = 100) {
+  return bvpCommissionNPV(annualCommPrem, commRates, timing.firstPayDuration, timing, discountPct, retentionPct);
 }
 
 // Renewal LTV: switch on the next anniversary; the new policy restarts at duration 1.
 // annualRenPrem: the new policy's ANNUAL premium (agent-entered, or current × (1 − savings %)).
-function bvpCalcRenewalNPV(annualRenPrem, timing, commRates, discountPct = 10) {
-  return bvpCommissionNPV(annualRenPrem, commRates, 1, timing, discountPct);
+function bvpCalcRenewalNPV(annualRenPrem, timing, commRates, discountPct = 10, retentionPct = 100) {
+  return bvpCommissionNPV(annualRenPrem, commRates, 1, timing, discountPct, retentionPct);
 }
 
 // Horizon (`npv_years`) per agent, cached for the page.
@@ -1928,6 +1952,7 @@ async function bvpNpvYears(agentId) {
 // discountPct: discount rate % (pass the book's discount_rate)
 // savingsPct:  avg policyholder savings on switch % (pass the book's savings_pct)
 // opts.years:  horizon override (default: the agent's npv_years setting)
+// opts.retentionPct: clients kept per year % (pass bvpRetentionPct(book); default 100)
 // Also replaces duration_yr with the LIVE duration (stored value kept as _storedDurationYr).
 
 async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct = 10, opts = {}) {
@@ -1941,6 +1966,7 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
   const loaSelf = share.loa === true;
 
   const years = opts.years || await bvpNpvYears(agentId);
+  const retentionPct = opts.retentionPct || 100;
 
   const comms = loaSelf ? [] : await bvpGetCommissionRates(agentId, states, carriers);
   const generic = bvpGenericCarrier(); // carriers table is loaded by bvpGetCommissionRates
@@ -2030,25 +2056,26 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
     function run(sh) {
       if (excluded) {
         const z = timing.payT.map(() => 0);
-        return { curr_npv: 0, ren_npv: 0, gi_ren_npv: (gi && gi.hasRight) ? 0 : null, payCurrRates: z, payRenRates: z };
+        return { curr_npv: 0, ren_npv: 0, gi_ren_npv: (gi && gi.hasRight) ? 0 : null, payCurrRates: z, payRenRates: z, payGIRates: null };
       }
       const currSched = scaleRates(getRates(carrier, state, plan, enrollType), sh);
       const renSched  = scaleRates(getRates(renCarrier, state, plan, renEnrollType), sh);
 
-      const curr_npv = bvpCalcCurrentNPV(annualCommPrem, timing, currSched, discountPct);
-      const ren_npv  = bvpCalcRenewalNPV(renAnnualPrem, timing, renSched, discountPct);
+      const curr_npv = bvpCalcCurrentNPV(annualCommPrem, timing, currSched, discountPct, retentionPct);
+      const ren_npv  = bvpCalcRenewalNPV(renAnnualPrem, timing, renSched, discountPct, retentionPct);
 
       // What the same switch would be worth if written as GI.
-      let gi_ren_npv = null;
+      let gi_ren_npv = null, payGIRates = null;
       if (gi && gi.hasRight) {
         const giSched = scaleRates(getGIRates(renCarrier, state, plan), sh);
-        gi_ren_npv = bvpCalcRenewalNPV(renAnnualPrem, timing, giSched, discountPct);
+        gi_ren_npv = bvpCalcRenewalNPV(renAnnualPrem, timing, giSched, discountPct, retentionPct);
+        payGIRates = timing.payT.map((_, k) => bvpRateAt(giSched, 1 + k));
       }
 
       // Rate paid on each payment date (payment k ↔ timing.payT[k] / payYear[k]).
       const payCurrRates = timing.payT.map((_, k) => bvpRateAt(currSched, timing.firstPayDuration + k));
       const payRenRates  = timing.payT.map((_, k) => bvpRateAt(renSched, 1 + k));
-      return { curr_npv, ren_npv, gi_ren_npv, payCurrRates, payRenRates };
+      return { curr_npv, ren_npv, gi_ren_npv, payCurrRates, payRenRates, payGIRates };
     }
 
     const v = run(share);                          // what this viewer sees
@@ -2082,7 +2109,8 @@ async function bvpEnrichPolicies(agentId, policies, discountPct = 10, savingsPct
       _payT: timing.payT,
       _payYear: timing.payYear,
       _currRates: v.payCurrRates,
-      _renRates: v.payRenRates };
+      _renRates: v.payRenRates,
+      _giRates: v.payGIRates }; // the same switch written as GI (null without a GI right)
   });
   return enriched;
 }

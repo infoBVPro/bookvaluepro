@@ -28,6 +28,7 @@
   --accent-l: #e8f5ee;
   --gold:     #c8943a;
   --gold-l:   #fdf4e7;
+  --gold-d:   #8a6015;
   --blue:     #1e4fa8;
   --blue-l:   #e8eefb;
   --coral:    #c0392b;
@@ -165,8 +166,16 @@ html, body {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 1 1 200px;
   min-width: 0;
+}
+
+/* Two sliders per row, one on narrow screens */
+.assumption-grid {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px 36px;
 }
 
 .assumption-field label {
@@ -334,6 +343,9 @@ html, body {
   border-radius: 20px;
   margin-top: 8px;
 }
+
+.bonus-line { font-size: 12px; color: var(--ink-3); margin-top: 8px; line-height: 1.5; }
+.bonus-line strong { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--gold-d); }
 
 .delta-pill.up   { background: var(--accent-l); color: var(--accent); }
 .delta-pill.gold { background: var(--gold-l);   color: var(--gold); }
@@ -554,6 +566,7 @@ tfoot td.num { text-align: right; }
   flex-wrap: wrap;
 }
 
+.legend-item[hidden] { display: none; }
 .legend-item {
   display: flex;
   align-items: center;
@@ -608,7 +621,8 @@ tfoot td.num { text-align: right; }
   .npv-grid { grid-template-columns: 1fr 1fr; }
   .npv-card.total { grid-column: 1 / -1; }
   .assumption-bar { gap: 12px; }
-  .assumption-field { flex-basis: 100%; }
+  .assumption-grid { flex-basis: 100%; grid-template-columns: minmax(0, 1fr); }
+  .assumption-field label { white-space: normal; flex-shrink: 1; }
   .assumption-label { flex-basis: 100%; }
   .assumption-note { display: none; }
 }
@@ -710,15 +724,29 @@ body { padding-left: 64px; }
   <!-- ASSUMPTION BAR -->
   <div class="assumption-bar bvp-money">
     <span class="assumption-label">Assumptions</span>
-    <div class="assumption-field">
-      <label for="savings-pct">Avg. policyholder savings on switch</label>
-      <input type="range" id="savings-pct" min="1" max="40" value="10" step="1">
-      <span class="assumption-value" id="savings-pct-val">10%</span>
-    </div>
-    <div class="assumption-field">
-      <label for="discount-rate">Discount rate</label>
-      <input type="range" id="discount-rate" min="3" max="20" value="10" step="1">
-      <span class="assumption-value" id="discount-rate-val">10%</span>
+    <div class="assumption-grid">
+      <div class="assumption-field">
+        <label for="savings-pct">Avg. policyholder savings on switch</label>
+        <input type="range" id="savings-pct" min="1" max="40" value="10" step="1">
+        <span class="assumption-value" id="savings-pct-val">10%</span>
+      </div>
+      <div class="assumption-field">
+        <label for="discount-rate">Discount rate</label>
+        <input type="range" id="discount-rate" min="3" max="20" value="10" step="1">
+        <span class="assumption-value" id="discount-rate-val">10%</span>
+      </div>
+      <div class="assumption-field">
+        <label for="retention-pct">Clients kept each year</label>
+        <button type="button" class="cohort-info-btn" data-tt="retention" aria-label="About clients kept each year">i</button>
+        <input type="range" id="retention-pct" min="50" max="100" value="100" step="1">
+        <span class="assumption-value" id="retention-pct-val">100%</span>
+      </div>
+      <div class="assumption-field">
+        <label for="uw-bonus">Avg. UW Bonus per switch</label>
+        <button type="button" class="cohort-info-btn" data-tt="bonus" aria-label="About the UW Bonus">i</button>
+        <input type="range" id="uw-bonus" min="0" max="250" value="0" step="5">
+        <span class="assumption-value" id="uw-bonus-val">$0</span>
+      </div>
     </div>
     <span class="assumption-note">All figures update live</span>
   </div>
@@ -758,6 +786,11 @@ body { padding-left: 64px; }
         <div class="legend-dot" style="background:#2a8558;"></div>
         Save &amp; Switch upside (if agent acts)
       </div>
+      <div class="legend-item" id="bonus-legend" hidden>
+        <div class="legend-dot" style="background:#c8943a;"></div>
+        Est. UW Bonus (one time)
+        <button type="button" class="cohort-info-btn" data-tt="bonus" aria-label="About the UW Bonus">i</button>
+      </div>
     </div>
     <div class="chart-container">
       <canvas id="cf-chart"></canvas>
@@ -795,6 +828,10 @@ body { padding-left: 64px; }
 // Ten calendar years starting this year (this year = anniversaries still to come).
 const YEARS    = Array.from({ length: 10 }, (_, i) => new Date().getFullYear() + i);
 let DISCOUNT = 0.10;
+let RETAIN   = 1;   // share of clients kept each year (1 = everyone stays)
+let UW_BONUS = 0;   // average UW Bonus per switch, $. Never part of LTV.
+const UW_BONUS_MIN = 4;        // most carriers pay it only from this many applications in a month (Josh, 2026-12-29)
+let NO_UW_STATES = new Set();  // states where policies are never underwritten (from state_gi_rules)
 
 
 // Fields: pr=priority, co=company, mp=commPrem (monthly), cp=currPrem (monthly),
@@ -802,11 +839,12 @@ let DISCOUNT = 0.10;
 //         py=calendar year of each payment,
 //         rc=current-policy rate paid at each payment, rr=switched-policy rate at each payment
 //         (a switch takes effect on the next anniversary and restarts at duration 1),
+//         gr=switched-policy rate if written as GI (null without a GI right), nx=next anniversary,
 //         ra=agent-entered ANNUAL renewal premium (null → current premium less the savings %).
 // Commission is paid in full on each anniversary (see bvp-supabase.js, NPV CALCULATION).
 const POLICIES = []; // Populated from Supabase
 // ── LIVE CALCULATION ENGINE ──────────────────────────────────────────
-// Recalculated here (not read from curr_npv/ren_npv) so both sliders update live.
+// Recalculated here (not read from curr_npv/ren_npv) so the sliders update live.
 function policyOppAnnualPrem(p, savPct) {
   return p.ra != null ? p.ra : p.cp * 12 * (1 - savPct / 100);
 }
@@ -814,7 +852,7 @@ function policyOppAnnualPrem(p, savPct) {
 function policyCurrentNPV(p) {
   if (!p.rc || !p.pt) return p.curr_npv || 0;
   let npv = 0;
-  for (let k = 0; k < p.rc.length; k++) npv += ((p.rc[k] || 0) * p.mp * 12) / Math.pow(1 + DISCOUNT, p.pt[k]);
+  for (let k = 0; k < p.rc.length; k++) npv += ((p.rc[k] || 0) * p.mp * 12) * Math.pow(RETAIN / (1 + DISCOUNT), p.pt[k]);
   return npv;
 }
 // Opportunity LTV: switch on the next anniversary; same payment dates, durations 1, 2, 3 …
@@ -822,15 +860,23 @@ function policyOppNPV(p, savPct) {
   if (!p.rr || !p.pt) return p.ren_npv || 0;
   const prem = policyOppAnnualPrem(p, savPct);
   let npv = 0;
-  for (let k = 0; k < p.rr.length; k++) npv += ((p.rr[k] || 0) * prem) / Math.pow(1 + DISCOUNT, p.pt[k]);
+  for (let k = 0; k < p.rr.length; k++) npv += ((p.rr[k] || 0) * prem) * Math.pow(RETAIN / (1 + DISCOUNT), p.pt[k]);
   return npv;
+}
+// What's lost if the switch is written as GI instead of underwritten.
+function policyGILoss(p) {
+  if (!p.gr || !p.rr || !p.pt) return Math.max(0, (p.ren_npv || 0) - (p.gi_ren_npv || 0));
+  const prem = policyOppAnnualPrem(p, savingsPct);
+  let npv = 0;
+  for (let k = 0; k < p.gr.length; k++) npv += ((p.rr[k] || 0) - (p.gr[k] || 0)) * prem * Math.pow(RETAIN / (1 + DISCOUNT), p.pt[k]);
+  return Math.max(0, npv);
 }
 // Payment index falling in calendar year YEARS[i] (one anniversary per year), or -1.
 function policyPayIdx(p, i) { return (p.py || []).indexOf(YEARS[i]); }
 // Current commission paid in calendar year YEARS[i]
-function policyCurrCF(p, i) { const k = policyPayIdx(p, i); return k < 0 ? 0 : (p.rc[k] || 0) * p.mp * 12; }
+function policyCurrCF(p, i) { const k = policyPayIdx(p, i); return k < 0 ? 0 : (p.rc[k] || 0) * p.mp * 12 * Math.pow(RETAIN, p.pt[k]); }
 // Opportunity commission paid in calendar year YEARS[i]
-function policyOppCF(p, i, savPct) { const k = policyPayIdx(p, i); return k < 0 ? 0 : (p.rr[k] || 0) * policyOppAnnualPrem(p, savPct); }
+function policyOppCF(p, i, savPct) { const k = policyPayIdx(p, i); return k < 0 ? 0 : (p.rr[k] || 0) * policyOppAnnualPrem(p, savPct) * Math.pow(RETAIN, p.pt[k]); }
 
 function cohortPolicies(pr) { return POLICIES.filter(p => p.pr === pr); }
 
@@ -846,6 +892,25 @@ function calcNPVByCohort(savPct) {
   }, {});
 }
 
+// ── UW BONUS (Josh, 2026-12-29) ──────────────────────────────────────
+// Save & Switch clients only. One time, at the switch (next anniversary). A month counts
+// only when UW_BONUS_MIN or more of them switch in it, across all current carriers (the new
+// policies are assumed to go to one carrier). Not discounted or reduced for retention:
+// it's clients × the average, so an agent can check it.
+// Returns the clients who count, how many could be underwritten, and the number of months.
+function calcBonus() {
+  const eligible = cohortPolicies(1).filter(p => p.nx && !NO_UW_STATES.has(bvpNormalizeState(p.st)));
+  const byMonth = new Map();
+  eligible.forEach(p => {
+    const k = p.nx.getFullYear() * 12 + p.nx.getMonth();
+    if (!byMonth.has(k)) byMonth.set(k, []);
+    byMonth.get(k).push(p);
+  });
+  const months = [...byMonth.values()].filter(ps => ps.length >= UW_BONUS_MIN);
+  const clients = months.flat();
+  return { clients, eligible: eligible.length, months: months.length, total: clients.length * UW_BONUS };
+}
+
 function calcCFByYear(savPct) {
   const currTotal = Array(10).fill(0);
   const currSS    = Array(10).fill(0);
@@ -859,7 +924,9 @@ function calcCFByYear(savPct) {
       }
     });
   });
-  return { currTotal, ssUpside: oppSS.map((o, i) => Math.max(0, o - currSS[i])) };
+  const bonus = Array(10).fill(0);
+  calcBonus().clients.forEach(p => { const i = YEARS.indexOf(p.nx.getFullYear()); if (i >= 0) bonus[i] += UW_BONUS; });
+  return { currTotal, ssUpside: oppSS.map((o, i) => Math.max(0, o - currSS[i])), bonus };
 }
 
 function calcCarrierNPV(savPct) {
@@ -918,6 +985,19 @@ function getPolicyholderSavings(savPct) {
   return calcPHSavings(savPct);
 }
 
+// Hover notes used in more than one place (data-tt="…").
+const INFO_NOTES = {
+  retention: {
+    title: 'Clients kept each year',
+    body: 'The share of clients who stay with you each year. It adds up over time: at 90%, 90% are left after one year, 81% after two and about 35% after ten. At 100%, nobody leaves. It lowers every LTV and cash flow figure, for current and switched policies alike.',
+  },
+  bonus: {
+    title: 'Est. UW Bonus',
+    body: `A one-time bonus some carriers pay for underwritten policies. The estimate is your average bonus × your Save & Switch clients who qualify. Most carriers require ${UW_BONUS_MIN} or more applications in a month, so clients count only when at least ${UW_BONUS_MIN} are due to switch in the same month. Clients in states that don't use underwriting aren't counted. The bonus is not part of LTV.`,
+    action: 'Allowed states vary by carrier. Please check the carrier\'s bonus rules before submitting the application.',
+  },
+};
+
 const COHORT_NAMES = {1:'Save & Switch', 2:'Steady Book', 3:'Loyalty Watch'};
 
 // ── RENDER PART 1: NPV CARDS ──────────────────────────────────────────
@@ -926,6 +1006,15 @@ function renderNPV() {
   const npv  = calcNPVByCohort(savingsPct);
   const totalCurr = getTotalCurrentNPV();
   const totalOpp  = getTotalOppNPV(savingsPct);
+
+  // Save & Switch only: the UW Bonus on its own line, once the agent sets an amount.
+  const bonus = calcBonus();
+  const bonusLine = !UW_BONUS ? '' : `
+          <div class="bonus-line bvp-money">
+            <span class="cohort-label-wrap"><strong>+${fmt$(bonus.total)}</strong> est. UW Bonus
+              <button type="button" class="cohort-info-btn" data-tt="bonus" aria-label="About the UW Bonus">i</button></span><br>
+            ${bonus.clients.length ? `${bonus.clients.length} of ${npv[1].policies} clients count` : `No month has ${UW_BONUS_MIN}+ clients who qualify`}
+          </div>`;
 
   const cohortConfig = [
     {
@@ -952,7 +1041,7 @@ function renderNPV() {
     `<button class="cohort-info-btn" data-tt-title="${title}" data-tt-body="${body}" data-tt-action="" aria-label="About ${title}">i</button>`;
 
   const LTV_CURR_TITLE  = 'Current LTV';
-  const LTV_CURR_BODY   = 'Lifetime Value of your current book — the net present value of all future commissions at today\'s renewal rates, discounted by your chosen rate.';
+  const LTV_CURR_BODY   = 'Lifetime Value of your current book — the net present value of all future commissions at today\'s renewal rates, discounted by your chosen rate and adjusted for the share of clients you keep each year.';
   const LTV_OPP_TITLE   = 'Opportunity LTV';
   const LTV_OPP_BODY    = 'The projected LTV of your total book if every client, in all three categories, moved to a new policy on their next anniversary. Based on the assumptions at the top of the page.';
 
@@ -1001,7 +1090,7 @@ function renderNPV() {
           <div class="card-value bvp-money">${fmtK(d.current)}</div>
           <div class="delta-pill ${c.pillCls} bvp-money">
             ↑ +${fmtK(delta)} opportunity
-          </div>
+          </div>${c.pr === 1 ? bonusLine : ''}
           <div class="card-label bvp-loa-only">Clients</div>
           <div class="card-value bvp-loa-only">${d.policies}</div>
           <div class="card-meta">
@@ -1067,6 +1156,9 @@ function renderCarrierTable() {
     const names       = Object.keys(carriers).sort();
     const annualSav   = getPolicyholderSavings(savingsPct);
     const totEligible = cohortPolicies(1).length;
+    const bonus       = calcBonus();
+    const bonusByCo   = {};
+    bonus.clients.forEach(p => { bonusByCo[p.co] = (bonusByCo[p.co] || 0) + UW_BONUS; });
 
     table.innerHTML = `
       <thead>
@@ -1075,6 +1167,7 @@ function renderCarrierTable() {
           <th class="num">Eligible policies</th>
           <th class="num">Avg current premium</th>
           <th class="num bvp-money">Commission LTV uplift</th>
+          ${UW_BONUS ? '<th class="num bvp-money">Est. UW Bonus</th>' : ''}
           <th class="num">Annual policyholder savings</th>
         </tr>
       </thead>
@@ -1088,6 +1181,7 @@ function renderCarrierTable() {
               <td class="num">${c.eligible}</td>
               <td class="num">${fmt$(c.avgCurrPrem)}</td>
               <td class="num opportunity-delta bvp-money">+${fmt$(c.oppNPV - c.currNPV)}</td>
+              ${UW_BONUS ? `<td class="num bvp-money">${bonusByCo[co] ? '+' + fmt$(bonusByCo[co]) : '—'}</td>` : ''}
               <td class="num savings-val">${fmt$(carrierSav)}/yr</td>
             </tr>
           `;
@@ -1099,6 +1193,7 @@ function renderCarrierTable() {
           <td class="num">${totEligible}</td>
           <td class="num">—</td>
           <td class="num opportunity-delta bvp-money">+${fmt$(names.reduce((s,co) => s + carriers[co].oppNPV - carriers[co].currNPV, 0))}</td>
+          ${UW_BONUS ? `<td class="num bvp-money">${bonus.total ? '+' + fmt$(bonus.total) : '—'}</td>` : ''}
           <td class="num savings-val">${fmt$(annualSav)}/yr</td>
         </tr>
       </tfoot>
@@ -1108,7 +1203,8 @@ function renderCarrierTable() {
 
 // ── RENDER PART 2: STACKED BAR CHART ─────────────────────────────────
 function renderChart() {
-  const { currTotal, ssUpside } = calcCFByYear(savingsPct);
+  const { currTotal, ssUpside, bonus } = calcCFByYear(savingsPct);
+  document.getElementById('bonus-legend').hidden = !UW_BONUS;
 
   if (cfChart) cfChart.destroy();
   const ctx = document.getElementById('cf-chart').getContext('2d');
@@ -1139,6 +1235,17 @@ function renderChart() {
           borderSkipped: 'bottom',
           stack: 'cf',
         },
+        ...(UW_BONUS ? [{
+          type: 'bar',
+          label: 'Est. UW Bonus (one time)',
+          data: bonus,
+          backgroundColor: 'rgba(200,148,58,0.92)',
+          borderColor: 'rgba(200,148,58,1)',
+          borderWidth: 1,
+          borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
+          borderSkipped: 'bottom',
+          stack: 'cf',
+        }] : []),
       ],
     },
     options: {
@@ -1157,13 +1264,15 @@ function renderChart() {
           callbacks: {
             title: items => 'Year ' + items[0].label,
             label: item => {
+              if (item.datasetIndex === 2) return item.raw > 0 ? `  Est. UW Bonus: +$${Math.round(item.raw).toLocaleString()}` : null;
               if (item.datasetIndex === 1) return `  Save & Switch upside: +$${Math.round(item.raw).toLocaleString()}`;
               return `  Current commissions: $${Math.round(item.raw).toLocaleString()}`;
             },
             footer: items => {
               const base   = items.find(i => i.datasetIndex === 0)?.raw || 0;
               const upside = items.find(i => i.datasetIndex === 1)?.raw || 0;
-              return upside > 0 ? `  Total if agent acts: $${Math.round(base + upside).toLocaleString()}` : '';
+              const extra  = items.find(i => i.datasetIndex === 2)?.raw || 0;
+              return upside + extra > 0 ? `  Total if agent acts: $${Math.round(base + upside + extra).toLocaleString()}` : '';
             },
           },
         },
@@ -1190,17 +1299,18 @@ function renderChart() {
     },
   });
 
-  renderCFSummaryTable(currTotal, ssUpside);
+  renderCFSummaryTable(currTotal, ssUpside, bonus);
 }
 
 // ── RENDER CASH FLOW SUMMARY TABLE ───────────────────────────────────
-function renderCFSummaryTable(currTotal, ssUpside) {
+function renderCFSummaryTable(currTotal, ssUpside, bonus) {
   const table = document.getElementById('cf-summary-table');
   if (!table) return;
 
   const totalCurr   = currTotal.reduce((s, v) => s + v, 0);
   const totalUpside = ssUpside.reduce((s, v) => s + v, 0);
-  const totalComm   = totalCurr + totalUpside;
+  const totalBonus  = bonus.reduce((s, v) => s + v, 0);
+  const totalComm   = totalCurr + totalUpside + totalBonus;
 
   const fmtCell = v => '$' + Math.round(v).toLocaleString();
 
@@ -1209,10 +1319,11 @@ function renderCFSummaryTable(currTotal, ssUpside) {
 
   const currCells   = currTotal.map(v => `<td style="padding:8px 12px;font-family:var(--mono);font-size:11px;color:var(--ink-2);text-align:right;border-bottom:1px solid var(--cream-2);white-space:nowrap;">${fmtCell(v)}</td>`).join('');
   const upsideCells = ssUpside.map(v => `<td style="padding:8px 12px;font-family:var(--mono);font-size:11px;color:${v > 0 ? '#2a8558' : 'var(--ink-3)'};text-align:right;border-bottom:1px solid var(--cream-2);white-space:nowrap;">${v > 0 ? '+' + fmtCell(v) : '—'}</td>`).join('');
-  const totalCells  = currTotal.map((v, i) => `<td style="padding:8px 12px;font-family:var(--mono);font-size:11px;font-weight:500;color:var(--ink);text-align:right;white-space:nowrap;">${fmtCell(v + ssUpside[i])}</td>`).join('');
+  const bonusCells  = bonus.map(v => `<td style="padding:8px 12px;font-family:var(--mono);font-size:11px;color:${v > 0 ? 'var(--gold-d)' : 'var(--ink-3)'};text-align:right;border-bottom:1px solid var(--cream-2);white-space:nowrap;">${v > 0 ? '+' + fmtCell(v) : '—'}</td>`).join('');
+  const totalCells  = currTotal.map((v, i) => `<td style="padding:8px 12px;font-family:var(--mono);font-size:11px;font-weight:500;color:var(--ink);text-align:right;white-space:nowrap;">${fmtCell(v + ssUpside[i] + bonus[i])}</td>`).join('');
 
   const rowLabel = (txt, color) => `<td style="padding:8px 14px;font-size:12px;color:${color};white-space:nowrap;font-weight:500;border-bottom:1px solid var(--cream-2);">${txt}</td>`;
-  const totalRowLabel = `<td style="padding:8px 14px;font-size:12px;color:var(--ink);white-space:nowrap;font-weight:500;">Total commissions</td>`;
+  const totalRowLabel = `<td style="padding:8px 14px;font-size:12px;color:var(--ink);white-space:nowrap;font-weight:500;">${UW_BONUS ? 'Total' : 'Total commissions'}</td>`;
   const totalColStyle = 'border-left:2px solid var(--cream-2);';
 
   table.innerHTML = `
@@ -1234,6 +1345,11 @@ function renderCFSummaryTable(currTotal, ssUpside) {
         ${upsideCells}
         <td style="padding:8px 12px;font-family:var(--mono);font-size:11px;font-weight:500;color:#2a8558;text-align:right;border-bottom:1px solid var(--cream-2);white-space:nowrap;${totalColStyle}">+${fmtCell(totalUpside)}</td>
       </tr>
+      ${UW_BONUS ? `<tr>
+        ${rowLabel('Est. UW Bonus', 'var(--gold-d)')}
+        ${bonusCells}
+        <td style="padding:8px 12px;font-family:var(--mono);font-size:11px;font-weight:500;color:var(--gold-d);text-align:right;border-bottom:1px solid var(--cream-2);white-space:nowrap;${totalColStyle}">+${fmtCell(totalBonus)}</td>
+      </tr>` : ''}
       <tr style="background:var(--cream);">
         ${totalRowLabel}
         ${totalCells}
@@ -1274,6 +1390,16 @@ document.getElementById('discount-rate').addEventListener('input', function() {
   renderAll();
 });
 
+// Put a slider at a value and show it beside the slider.
+function showSlider(id, value, text) {
+  document.getElementById(id).value = value;
+  document.getElementById(id + '-val').textContent = text;
+}
+function setRetention(pct) { RETAIN = pct / 100; showSlider('retention-pct', pct, pct + '%'); }
+function setUwBonus(amt)   { UW_BONUS = amt;      showSlider('uw-bonus', amt, '$' + amt); }
+document.getElementById('retention-pct').addEventListener('input', function() { setRetention(+this.value); renderAll(); });
+document.getElementById('uw-bonus').addEventListener('input', function() { setUwBonus(+this.value); renderAll(); });
+
 // ── COHORT TOOLTIP LOGIC ──────────────────────────────────────────────
 function bindCohortTooltips() {
   const tt      = document.getElementById('cohort-tooltip');
@@ -1281,37 +1407,36 @@ function bindCohortTooltips() {
   const ttBody  = document.getElementById('tt-body');
   const ttAction= document.getElementById('tt-action');
 
+  if (!tt) return;
+
+  const fill = btn => {
+    const note = INFO_NOTES[btn.dataset.tt]
+      || { title: btn.dataset.ttTitle, body: btn.dataset.ttBody, action: btn.dataset.ttAction };
+    ttTitle.textContent    = note.title;
+    ttBody.textContent     = note.body;
+    ttAction.textContent   = note.action || '';
+    ttAction.style.display = note.action ? 'block' : 'none';
+  };
   document.querySelectorAll('.cohort-info-btn').forEach(btn => {
-    btn.addEventListener('mouseenter', e => {
-      ttTitle.textContent   = btn.dataset.ttTitle;
-      ttBody.textContent    = btn.dataset.ttBody;
-      ttAction.textContent  = btn.dataset.ttAction;
-      ttAction.style.display = btn.dataset.ttAction ? 'block' : 'none';
-      positionTooltip(e, tt);
-      tt.classList.add('visible');
-    });
-    btn.addEventListener('mousemove', e => positionTooltip(e, tt));
+    if (btn.dataset.bound) return; // buttons outside the tiles stay on the page between renders
+    btn.dataset.bound = '1';
+    btn.addEventListener('mouseenter', e => { fill(btn); positionTooltip(e.clientX + 14, e.clientY + 14, tt); tt.classList.add('visible'); });
+    btn.addEventListener('mousemove', e => positionTooltip(e.clientX + 14, e.clientY + 14, tt));
     btn.addEventListener('mouseleave', () => tt.classList.remove('visible'));
-    btn.addEventListener('focus', e => {
-      ttTitle.textContent   = btn.dataset.ttTitle;
-      ttBody.textContent    = btn.dataset.ttBody;
-      ttAction.textContent  = btn.dataset.ttAction;
-      ttAction.style.display = btn.dataset.ttAction ? 'block' : 'none';
+    btn.addEventListener('focus', () => {
+      fill(btn);
       const rect = btn.getBoundingClientRect();
-      tt.style.left = Math.min(rect.left, window.innerWidth - 260) + 'px';
-      tt.style.top  = (rect.bottom + 8) + 'px';
+      positionTooltip(rect.left, rect.bottom + 8, tt);
       tt.classList.add('visible');
     });
     btn.addEventListener('blur', () => tt.classList.remove('visible'));
   });
 }
 
-function positionTooltip(e, tt) {
-  const x = e.clientX + 14;
-  const y = e.clientY + 14;
-  // Keep popover within viewport
-  tt.style.left = Math.min(x, window.innerWidth  - 260) + 'px';
-  tt.style.top  = Math.min(y, window.innerHeight - 160) + 'px';
+// Keep the note inside the window, whatever its height.
+function positionTooltip(x, y, tt) {
+  tt.style.left = Math.max(8, Math.min(x, window.innerWidth  - tt.offsetWidth  - 12)) + 'px';
+  tt.style.top  = Math.max(8, Math.min(y, window.innerHeight - tt.offsetHeight - 12)) + 'px';
 }
 
 // ── RENDER ALL ────────────────────────────────────────────────────────
@@ -1326,7 +1451,7 @@ function renderGI() {
   const uwDue90   = dated.filter(p => p.gi.status === 'upcoming' && p.gi.daysUntilUnderwriteBy <= 90);
   const openNow   = dated.filter(p => p.gi.status === 'open');
   const yearRound = withRight.filter(p => p.gi.yearRound);
-  const atRisk    = opening90.reduce((s, p) => s + Math.max(0, (p.ren_npv || 0) - (p.gi_ren_npv || 0)), 0);
+  const atRisk    = opening90.reduce((s, p) => s + policyGILoss(p), 0);
   const fmtD = d => bvpGIFmtDate(d);
 
   if (!withRight.length) {
@@ -1341,7 +1466,7 @@ function renderGI() {
       <td>${p.co ? bvpCarrierDisplay(p.co) : '—'}</td>
       <td class="mono">${bvpGIWindowLabel(p.gi)}</td>
       <td class="mono ${due ? 'gi-due' : ''}">${fmtD(p.gi.underwriteBy)}${due ? ' (passed)' : ''}</td>
-      <td class="mono bvp-money">${fmt$(Math.max(0, (p.ren_npv || 0) - (p.gi_ren_npv || 0)))}</td>
+      <td class="mono bvp-money">${fmt$(policyGILoss(p))}</td>
     </tr>`;
   }).join('');
   el.innerHTML = `
@@ -1408,12 +1533,16 @@ async function initFromSupabase() {
       localStorage.setItem('bvp_savings_pct', savingsPct);
     }
 
+    setRetention(bvpRetentionPct(bvpBook));
+    setUwBonus(bvpUwBonus(bvpBook));
+
     const dbPolicies = await bvpGetPolicies(bvpBook.id);
 
     if (dbPolicies.length > 0) {
       const enriched = await bvpEnrichPolicies(
-        bvpViewAgentId, dbPolicies, discountRate, savingsPct
+        bvpViewAgentId, dbPolicies, discountRate, savingsPct, { retentionPct: RETAIN * 100 }
       );
+      NO_UW_STATES = new Set(bvpGIYearRoundStates(await bvpGetGIRuleList().catch(() => null)));
       POLICIES.length = 0;
       // Clients whose data needs fixing aren't counted (2026-11-30).
       showExcludedNote(enriched.filter(p => p._excluded).length);
@@ -1434,6 +1563,8 @@ async function initFromSupabase() {
           st:       p.issued_state,
           gi:       p.gi,
           gi_ren_npv: p.gi_ren_npv,
+          gr:       p._giRates,
+          nx:       p._nextAnniversary,
         });
       });
       const bnEl = document.getElementById('book-name');
@@ -1518,7 +1649,7 @@ function showNoDataState() {
 function saveAssumptionsDebounced() {
   clearTimeout(window._assumptionTimer);
   window._assumptionTimer = setTimeout(() => {
-    if (bvpBook) bvpSaveAssumptions(bvpBook.id, discountRate, savingsPct);
+    if (bvpBook) bvpSaveAssumptions(bvpBook.id, discountRate, savingsPct, { retentionPct: Math.round(RETAIN * 100), uwBonus: UW_BONUS });
   }, 1000);
 }
 
@@ -1526,6 +1657,8 @@ function saveAssumptionsDebounced() {
 const _origSavingsHandler = document.getElementById('savings-pct').oninput;
 document.getElementById('savings-pct').addEventListener('input', saveAssumptionsDebounced);
 document.getElementById('discount-rate').addEventListener('input', saveAssumptionsDebounced);
+document.getElementById('retention-pct').addEventListener('input', saveAssumptionsDebounced);
+document.getElementById('uw-bonus').addEventListener('input', saveAssumptionsDebounced);
 
 initFromSupabase();
 
@@ -1549,7 +1682,7 @@ async function startRealtimeListener(agentId) {
           const dbPolicies = await bvpGetPolicies(bvpBook.id);
           if (dbPolicies.length > 0) {
             const enriched = await bvpEnrichPolicies(
-              agentId, dbPolicies, discountRate, savingsPct
+              agentId, dbPolicies, discountRate, savingsPct, { retentionPct: RETAIN * 100 }
             );
             POLICIES.length = 0;
             showExcludedNote(enriched.filter(p => p._excluded).length);
@@ -1570,6 +1703,8 @@ async function startRealtimeListener(agentId) {
                 st:       p.issued_state,
                 gi:       p.gi,
                 gi_ren_npv: p.gi_ren_npv,
+                gr:       p._giRates,
+                nx:       p._nextAnniversary,
               });
             });
           }

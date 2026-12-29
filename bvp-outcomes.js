@@ -224,7 +224,7 @@ window.bvpOutcomes = (function () {
     if (window.BVP_LOA) return null;
     try {
       const b = ctx.book || {};
-      const [e] = await bvpEnrichPolicies(ctx.agentId, [bvpPreparePolicy({ ...row, status: 'active' })], Number(b.discount_rate) || 10, Number(b.savings_pct) || 10);
+      const [e] = await bvpEnrichPolicies(ctx.agentId, [bvpPreparePolicy({ ...row, status: 'active' })], Number(b.discount_rate) || 10, Number(b.savings_pct) || 10, { retentionPct: bvpRetentionPct(b) });
       return Math.round(e.curr_npv * 100) / 100;
     } catch (e) { console.warn('outcome value:', e); return null; }
   }

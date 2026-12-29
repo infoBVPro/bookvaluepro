@@ -164,7 +164,7 @@ body { padding-left: 64px; }
 
   <div class="tiles">
     <div class="tile feature"><div class="tile-label">Current LTV</div><div class="tile-val" id="t-curr">—</div><div class="tile-sub" id="t-curr-sub">Across all agents</div></div>
-    <div class="tile"><div class="tile-label">Opportunity LTV</div><div class="tile-val" id="t-opp">—</div><div class="tile-sub">If Save &amp; Switch is acted on</div></div>
+    <div class="tile"><div class="tile-label">Opportunity LTV</div><div class="tile-val" id="t-opp">—</div><div class="tile-sub">If every client switched</div></div>
     <div class="tile"><div class="tile-label">Policies</div><div class="tile-val" id="t-pol">—</div><div class="tile-sub" id="t-prem">—</div></div>
     <div class="tile"><div class="tile-label">Renewals, next 3 mo.</div><div class="tile-val" id="t-ren">—</div><div class="tile-sub">Policies with an anniversary coming up</div></div>
     <div class="tile"><div class="tile-label">Agents</div><div class="tile-val" id="t-agents">—</div><div class="tile-sub" id="t-agents-sub">—</div></div>
@@ -214,14 +214,6 @@ const moneyShort = v => {
 };
 const num = v => (v || 0).toLocaleString('en-US');
 
-// Same formula as the dashboard's Opportunity LTV, so the numbers match when you drill in.
-function oppLTV(p, savPct, discount) {
-  const rr = p._renRates || [];
-  let v = 0;
-  for (let i = 0; i < rr.length; i++) v += (rr[i] * (p.curr_prem || 0) * (1 - savPct / 100) * 12) / Math.pow(1 + discount, i + 1);
-  return v;
-}
-
 function renewalMonths() {
   const m = new Date().getMonth() + 1;
   return [m, (m % 12) + 1, ((m + 1) % 12) + 1];
@@ -235,14 +227,14 @@ async function loadAgentBook(member) {
   if (!policies.length) return row;
   const discountPct = book.discount_rate || 10;
   const savingsPct = book.savings_pct || 10;
-  const enriched = await bvpEnrichPolicies(member.user_id, policies, discountPct, savingsPct);
+  const enriched = await bvpEnrichPolicies(member.user_id, policies, discountPct, savingsPct, { retentionPct: bvpRetentionPct(book) });
   const months = renewalMonths();
   row.hasBook = true;
   row.policies = enriched.length;
   enriched.forEach(p => {
     row.premium += p._annualCurrPrem || 0;
     row.curr += p.curr_npv || 0;
-    row.opp += oppLTV(p, savingsPct, discountPct / 100);
+    row.opp += p.ren_npv || 0; // same Opportunity LTV as the Dashboard and Agency Clients
     if (p.eff_month && months.includes(Number(p.eff_month))) row.renewals += 1;
   });
   return row;

@@ -1123,9 +1123,9 @@ let VIEW = null;        // { agentId, readOnly } from bvpResolveViewAgent
     const [policies] = await Promise.all([bvpGetPolicies(bvpBook.id, { includeLapsed: true }), bvpOutcomes.load(view.agentId)]);
     // Enrich with live NPV from Supabase commission rates
     await bvpLoadCarriers(); // carrier master list (Supabase `carriers` table)
-    // Same assumptions as the dashboard: the book's own discount rate and savings %.
+    // Same assumptions as the dashboard: the book's own discount rate, savings % and retention %.
     const enriched = await bvpEnrichPolicies(view.agentId, policies,
-      Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10);
+      Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10, { retentionPct: bvpRetentionPct(bvpBook) });
     allClients = enriched.map(toClient);
     buildFilterOptions();
     // Opened from the upload summary: show the clients that need attention.
@@ -1664,7 +1664,7 @@ function finishOutcome(result) {
 async function outcomeSaved(msg, data = {}) {
   const old = activeClient, was = old && (allClients.find(x => String(x.replaced_by_id || '') === String(old.id)) || {}).id;
   const [policies] = await Promise.all([bvpGetPolicies(bvpBook.id, { includeLapsed: true }), bvpOutcomes.load(VIEW.agentId)]);
-  allClients = (await bvpEnrichPolicies(VIEW.agentId, policies, Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10)).map(toClient);
+  allClients = (await bvpEnrichPolicies(VIEW.agentId, policies, Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10, { retentionPct: bvpRetentionPct(bvpBook) })).map(toClient);
   buildFilterOptions();
   renderAttentionBanner();
   applyFilters();
@@ -2010,7 +2010,7 @@ async function confirmPremium() {
 async function recomputeClient(row) {
   const fresh = bvpPreparePolicy({ ...row });
   const [enriched] = await bvpEnrichPolicies(VIEW.agentId, [fresh],
-    Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10);
+    Number(bvpBook.discount_rate) || 10, Number(bvpBook.savings_pct) || 10, { retentionPct: bvpRetentionPct(bvpBook) });
   const updated = toClient(enriched);
   const idx = allClients.findIndex(x => x.id === updated.id);
   if (idx >= 0) allClients[idx] = updated;

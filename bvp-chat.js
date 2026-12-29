@@ -288,7 +288,8 @@
       let bookContext = 'No active book of business found.';
       if (book) {
         const policies = await bvpGetPolicies(book.id);
-        const enriched = await bvpEnrichPolicies(agentId, policies);
+        const enriched = await bvpEnrichPolicies(agentId, policies, // the same assumptions as the Dashboard
+          Number(book.discount_rate) || 10, Number(book.savings_pct) || 10, { retentionPct: bvpRetentionPct(book) });
         bookContext = buildBookContext(book, enriched) + '\n\n' + buildGIContext(enriched);
       }
 
@@ -915,6 +916,7 @@ ${ctx}`;
     ).join('\n');
     return `Book: ${book.file_name} (${book.policy_count} policies)
 Total Book NPV: $${Math.round(totalNPV).toLocaleString()}
+Assumptions behind every NPV/LTV figure (set by the agent on the Dashboard): ${Number(book.discount_rate) || 10}% discount rate, ${Number(book.savings_pct) || 10}% policyholder savings on a switch, ${bvpRetentionPct(book)}% of clients kept each year
 Priority 1: ${p1.length} | Priority 2: ${p2.length} | Priority 3: ${p3.length}
 Renewing next month (month ${nextMonth}): ${renewingNext.length} policies
 Carrier Breakdown:\n${carrierLines}
