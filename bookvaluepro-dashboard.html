@@ -1229,6 +1229,13 @@ function renderChart() {
   if (cfChart) cfChart.destroy();
   const ctx = document.getElementById('cf-chart').getContext('2d');
 
+  // Each year reads as one bar: only the color on top gets rounded corners.
+  const stacks = [currTotal, ssUpside, bonus];
+  const roundTop = n => c => {
+    const onTop = !stacks.slice(n + 1).some(d => d[c.dataIndex] > 0);
+    return { topLeft: onTop ? 4 : 0, topRight: onTop ? 4 : 0, bottomLeft: 0, bottomRight: 0 };
+  };
+
   cfChart = new Chart(ctx, {
     data: {
       labels: YEARS,
@@ -1240,7 +1247,7 @@ function renderChart() {
           backgroundColor: 'rgba(61,90,128,0.82)',
           borderColor: 'rgba(61,90,128,1)',
           borderWidth: 1,
-          borderRadius: { topLeft: 0, topRight: 0, bottomLeft: 4, bottomRight: 4 },
+          borderRadius: roundTop(0),
           borderSkipped: 'bottom',
           stack: 'cf',
         },
@@ -1251,7 +1258,7 @@ function renderChart() {
           backgroundColor: 'rgba(42,133,88,0.88)',
           borderColor: 'rgba(42,133,88,1)',
           borderWidth: 1,
-          borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
+          borderRadius: roundTop(1),
           borderSkipped: 'bottom',
           stack: 'cf',
         },
@@ -1262,7 +1269,7 @@ function renderChart() {
           backgroundColor: 'rgba(200,148,58,0.92)',
           borderColor: 'rgba(200,148,58,1)',
           borderWidth: 1,
-          borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
+          borderRadius: roundTop(2),
           borderSkipped: 'bottom',
           stack: 'cf',
         }] : []),
@@ -1278,6 +1285,7 @@ function renderChart() {
           backgroundColor: '#fff',
           titleColor: '#0f1214',
           bodyColor: '#3a3f45',
+          footerColor: '#0f1214',
           borderColor: '#ede9e2',
           borderWidth: 1,
           padding: 14,
