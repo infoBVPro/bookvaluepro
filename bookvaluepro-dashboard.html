@@ -162,20 +162,24 @@ html, body {
   white-space: nowrap;
 }
 
+/* Label, slider and value share the grid's columns, so the sliders line up. */
 .assumption-field {
-  display: flex;
+  display: grid;
+  grid-column: span 3;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 10px;
   min-width: 0;
 }
+.assumption-field:nth-child(even) { padding-left: 26px; }
+.assumption-name { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Two sliders per row, one on narrow screens */
 .assumption-grid {
   flex: 1 1 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 12px 36px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto minmax(0, 1fr) auto;
+  gap: 12px 12px;
 }
 
 .assumption-field label {
@@ -186,8 +190,9 @@ html, body {
 }
 
 .assumption-field input[type=range] {
-  flex: 1;
-  min-width: 80px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
 }
@@ -611,6 +616,11 @@ tfoot td.num { text-align: right; }
 }
 
 /* ── RESPONSIVE ── */
+@media (max-width: 1180px) {
+  .assumption-grid { grid-template-columns: fit-content(45%) minmax(0, 1fr) auto; }
+  .assumption-field:nth-child(even) { padding-left: 0; }
+}
+
 @media (max-width: 1100px) {
   .bvp-header { min-height: 64px; height: auto; flex-wrap: wrap; padding: 10px 1.5rem; }
 }
@@ -621,7 +631,7 @@ tfoot td.num { text-align: right; }
   .npv-grid { grid-template-columns: 1fr 1fr; }
   .npv-card.total { grid-column: 1 / -1; }
   .assumption-bar { gap: 12px; }
-  .assumption-grid { flex-basis: 100%; grid-template-columns: minmax(0, 1fr); }
+  .assumption-grid { flex-basis: 100%; }
   .assumption-field label { white-space: normal; flex-shrink: 1; }
   .assumption-label { flex-basis: 100%; }
   .assumption-note { display: none; }
@@ -726,24 +736,26 @@ body { padding-left: 64px; }
     <span class="assumption-label">Assumptions</span>
     <div class="assumption-grid">
       <div class="assumption-field">
-        <label for="savings-pct">Avg. policyholder savings on switch</label>
+        <span class="assumption-name"><label for="savings-pct">Avg. Savings on Switch</label>
+        <button type="button" class="cohort-info-btn" data-tt="savings" aria-label="About Avg. Savings on Switch">i</button></span>
         <input type="range" id="savings-pct" min="1" max="40" value="10" step="1">
         <span class="assumption-value" id="savings-pct-val">10%</span>
       </div>
       <div class="assumption-field">
-        <label for="discount-rate">Discount rate</label>
+        <span class="assumption-name"><label for="discount-rate">Discount Rate</label>
+        <button type="button" class="cohort-info-btn" data-tt="discount" aria-label="About the Discount Rate">i</button></span>
         <input type="range" id="discount-rate" min="3" max="20" value="10" step="1">
         <span class="assumption-value" id="discount-rate-val">10%</span>
       </div>
       <div class="assumption-field">
-        <label for="retention-pct">Clients kept each year</label>
-        <button type="button" class="cohort-info-btn" data-tt="retention" aria-label="About clients kept each year">i</button>
+        <span class="assumption-name"><label for="retention-pct">Client Retention</label>
+        <button type="button" class="cohort-info-btn" data-tt="retention" aria-label="About Client Retention">i</button></span>
         <input type="range" id="retention-pct" min="50" max="100" value="100" step="1">
         <span class="assumption-value" id="retention-pct-val">100%</span>
       </div>
       <div class="assumption-field">
-        <label for="uw-bonus">Avg. UW Bonus per switch</label>
-        <button type="button" class="cohort-info-btn" data-tt="bonus" aria-label="About the UW Bonus">i</button>
+        <span class="assumption-name"><label for="uw-bonus">Avg. UW Bonus</label>
+        <button type="button" class="cohort-info-btn" data-tt="bonus" aria-label="About the UW Bonus">i</button></span>
         <input type="range" id="uw-bonus" min="0" max="250" value="0" step="5">
         <span class="assumption-value" id="uw-bonus-val">$0</span>
       </div>
@@ -987,8 +999,16 @@ function getPolicyholderSavings(savPct) {
 
 // Hover notes used in more than one place (data-tt="…").
 const INFO_NOTES = {
+  savings: {
+    title: 'Avg. Savings on Switch',
+    body: 'The average amount your clients save on their premium when you switch them to a new policy. At 10%, a client paying $200 a month would pay $180 and save $240 a year. It\'s used to estimate your clients\' total annual savings and the new premium in Opportunity LTV.',
+  },
+  discount: {
+    title: 'Discount Rate',
+    body: 'This rate turns your future commissions into today\'s value. At 10%, $100 paid a year from now counts as about $91. A higher rate lowers every LTV figure, and later years drop the most. It doesn\'t change the 10-year cash flow chart, which shows commissions in the year they\'re paid.',
+  },
   retention: {
-    title: 'Clients kept each year',
+    title: 'Client Retention',
     body: 'The share of clients who stay with you each year. It adds up over time: at 90%, 90% are left after one year, 81% after two and about 35% after ten. At 100%, nobody leaves. It lowers every LTV and cash flow figure, for current and switched policies alike.',
   },
   bonus: {
