@@ -738,28 +738,11 @@ body { padding-left: 64px; }
   <!-- ── STATE GI WINDOWS ── -->
   <div class="section-header" style="margin-top:44px;">
     <span class="section-title">State GI Windows</span>
-    <span class="section-sub">Guaranteed-issue windows opening in the next 90 days · underwrite 30 days before a window opens to keep full commission</span>
+    <span class="section-sub">Windows opening in the next 90 days · consider underwriting 30 days before one opens, as GI commissions can be lower. Check with the carrier.</span>
   </div>
   <div class="gi-card" id="gi-card"><!-- populated by renderGI --></div>
 
-  <!-- ── PART 2: CARRIER SUMMARY ── -->
-  <div class="section-header" style="margin-top:44px;">
-    <span class="section-title">Carrier Summary</span>
-    <span class="section-sub">Current book performance and Save &amp; Switch opportunity by carrier</span>
-  </div>
-
-  <div class="carrier-tabs">
-    <button class="carrier-tab active" id="tab-all" onclick="showTab('all')">All carriers</button>
-    <button class="carrier-tab" id="tab-opp" onclick="showTab('opp')">Save &amp; Switch opportunity</button>
-  </div>
-
-  <div class="table-wrap">
-    <table id="carrier-table">
-      <!-- populated by JS -->
-    </table>
-  </div>
-
-  <!-- ── PART 3: CASH FLOW CHART ── -->
+  <!-- ── PART 2: CASH FLOW CHART ── -->
   <div class="section-header bvp-money" style="margin-top:44px;">
     <span class="section-title">10-Year Cash Flow Outlook</span>
     <span class="section-sub">Current commissions vs. Save &amp; Switch opportunity by year</span>
@@ -786,6 +769,23 @@ body { padding-left: 64px; }
         <!-- populated by renderChart -->
       </table>
     </div>
+  </div>
+
+  <!-- ── PART 3: CARRIER SUMMARY ── -->
+  <div class="section-header" style="margin-top:44px;">
+    <span class="section-title">Carrier Summary</span>
+    <span class="section-sub">Current book performance and Save &amp; Switch opportunity by carrier</span>
+  </div>
+
+  <div class="carrier-tabs">
+    <button class="carrier-tab active" id="tab-all" onclick="showTab('all')">All carriers</button>
+    <button class="carrier-tab" id="tab-opp" onclick="showTab('opp')">Save &amp; Switch opportunity</button>
+  </div>
+
+  <div class="table-wrap">
+    <table id="carrier-table">
+      <!-- populated by JS -->
+    </table>
   </div>
 
 </div><!-- /page -->
@@ -954,7 +954,7 @@ function renderNPV() {
   const LTV_CURR_TITLE  = 'Current LTV';
   const LTV_CURR_BODY   = 'Lifetime Value of your current book — the net present value of all future commissions at today\'s renewal rates, discounted by your chosen rate.';
   const LTV_OPP_TITLE   = 'Opportunity LTV';
-  const LTV_OPP_BODY    = 'The projected LTV if Save & Switch opportunities are acted on — reflecting the new commissions earned after moving eligible clients to better-priced carriers.';
+  const LTV_OPP_BODY    = 'The projected LTV of your total book if every client, in all three categories, moved to a new policy on their next anniversary. Based on the assumptions at the top of the page.';
 
   grid.innerHTML = `
     <div class="npv-card total">
@@ -1023,7 +1023,7 @@ function renderNPV() {
   bindCohortTooltips();
 }
 
-// ── RENDER PART 2: CARRIER TABLE ──────────────────────────────────────
+// ── RENDER PART 3: CARRIER TABLE ──────────────────────────────────────
 function renderCarrierTable() {
   const table = document.getElementById('carrier-table');
 
@@ -1081,7 +1081,7 @@ function renderCarrierTable() {
       <tbody>
         ${names.map(co => {
           const c = carriers[co];
-          const carrierSav = annualSav * (c.eligible / totEligible);
+          const carrierSav = c.cpSum * (savingsPct / 100) * 12; // from this carrier's own premiums
           return `
             <tr>
               <td class="carrier-name">${co}</td>
@@ -1106,7 +1106,7 @@ function renderCarrierTable() {
   }
 }
 
-// ── RENDER PART 3: STACKED BAR CHART ─────────────────────────────────
+// ── RENDER PART 2: STACKED BAR CHART ─────────────────────────────────
 function renderChart() {
   const { currTotal, ssUpside } = calcCFByYear(savingsPct);
 
@@ -1349,10 +1349,10 @@ function renderGI() {
       <div class="gi-stat"><div class="gi-stat-val">${opening90.length}</div><div class="gi-stat-lbl">GI windows opening in 90 days</div></div>
       <div class="gi-stat urgent"><div class="gi-stat-val">${uwDue90.length}</div><div class="gi-stat-lbl">Underwrite-by dates in 90 days</div></div>
       <div class="gi-stat"><div class="gi-stat-val">${openNow.length}</div><div class="gi-stat-lbl">Windows open now (GI only)</div></div>
-      <div class="gi-stat bvp-money"><div class="gi-stat-val">${fmtK(atRisk)}</div><div class="gi-stat-lbl">LTV at risk if written as GI (next 90 days)</div></div>
+      <div class="gi-stat bvp-money"><div class="gi-stat-val">${fmtK(atRisk)}</div><div class="gi-stat-lbl">Est. LTV at risk if written as GI (next 90 days)</div></div>
     </div>
     ${opening90.length ? `<div style="overflow-x:auto"><table class="gi-list">
-      <thead><tr><th>Client</th><th>State</th><th>Carrier</th><th>GI window</th><th>Underwrite by</th><th class="bvp-money">LTV at risk</th></tr></thead>
+      <thead><tr><th>Client</th><th>State</th><th>Carrier</th><th>GI window</th><th>Underwrite by</th><th class="bvp-money">Est. LTV at risk</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`
       : '<div style="color:var(--ink-3);font-size:13px">No GI windows open in the next 90 days.</div>'}
     <div class="gi-foot">
