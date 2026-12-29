@@ -147,6 +147,7 @@ body { font-family: var(--sans); color: var(--text); background: var(--light-bg)
 .mi-gi td:first-child { white-space: nowrap; }
 .mi-gi .mi-gi-details { min-width: 280px; color: var(--text); }
 .mi-gi .mi-gi-details b { color: var(--deep); font-weight: 600; }
+.mi-gi .mi-gi-comm { min-width: 180px; }
 .mi-gi a.mi-gi-reg { color: var(--deep); text-decoration: underline; text-underline-offset: 2px; }
 .mi-gi a.mi-gi-reg:hover { opacity: .8; }
 .mi-gi .mi-gi-cite { font-size: 11px; color: var(--text-muted); white-space: normal; max-width: 180px; }
@@ -1084,10 +1085,12 @@ function giRulesHTML() {
     return `<a class="mi-gi-reg" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${name}<span aria-hidden="true"> ↗</span></a>`
       + (r.regulation_cite ? `<div class="mi-gi-cite">${esc(r.regulation_cite)}</div>` : '');
   };
+  // "How are Commissions Paid?" is state_gi_rules.commission_paid: Full, Reduced or a short
+  // explanation; blank shows —. Everyone sees it, LOA agents included (Dec 28, 2026).
   const details = r => bvpGIRuleDetails(r).map(x => `<b>${esc(x.label)}:</b> ${esc(x.text)}`).join('<br>') || '—';
-  return `<div class="mi-table-wrap"><table class="mi-table mi-gi"><thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Plans</th><th scope="col">Carriers</th><th scope="col">Details</th></tr></thead><tbody>`
+  return `<div class="mi-table-wrap"><table class="mi-table mi-gi"><thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Plans</th><th scope="col">Carriers</th><th scope="col">Details</th><th scope="col">How are Commissions Paid?</th></tr></thead><tbody>`
     + rows.map(r => `<tr><td>${stCell(r)}</td><td>${esc(r.rule_name || r.rule_code)}${r.needs_review ? ' <span class="mi-hint">(unconfirmed)</span>' : ''}</td>`
-      + `<td>${esc(BVP_GI_PLAN_LABELS[r.plan_eligibility] || r.plan_eligibility || '—')}</td><td>${esc(BVP_GI_CARRIER_LABELS[r.carrier_scope] || r.carrier_scope || '—')}</td><td class="mi-gi-details">${details(r)}</td></tr>`).join('')
+      + `<td>${esc(BVP_GI_PLAN_LABELS[r.plan_eligibility] || r.plan_eligibility || '—')}</td><td>${esc(BVP_GI_CARRIER_LABELS[r.carrier_scope] || r.carrier_scope || '—')}</td><td class="mi-gi-details">${details(r)}</td><td class="mi-gi-comm">${esc(String(r.commission_paid || '').trim() || '—')}</td></tr>`).join('')
     + '</tbody></table></div>';
 }
 
